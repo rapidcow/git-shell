@@ -110,7 +110,7 @@ int main ()
 			}
 			printf ("restrict,pty,"
 				"command=\"./bin/git-shell\","
-				"environment=\"GIT_SHELL_AUTH=");
+				"environment=\"GIT_SHELL_USER=");
 			for (char *start = child_name; *start != '\0'; ++start) {
 				if (*start == '"') {
 					printf ("\\\"");
