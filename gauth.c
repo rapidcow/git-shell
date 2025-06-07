@@ -102,6 +102,24 @@ int main ()
 				vdie ("error: read %s, line %zu: very "
 					"long line\n", child_name, lineno);
 			}
+			/* Very long lines aren't fine even if we're
+			 * reading comments.  (This is a BUG in some
+			 * sense, but we have to play it safe.) */
+			size_t visible_index = 0;
+			for (; visible_index < strbuf_len; ++visible_index) {
+				char my_char = STRBUF[visible_index];
+				if (!( my_char == ' ' || my_char == '\t' )) {
+					break;
+				}
+			}
+			/* This skips indefinite whitespace lines */
+			char first_visible = STRBUF[visible_index];
+			if (visible_index == strbuf_len
+				|| first_visible == '#'
+				|| first_visible == '\n')
+			{
+				continue;
+			}
 			if (STRBUF[strbuf_len - 1] != '\n') {
 				fclose (child_fp);
 				closedir (actor_dp);
