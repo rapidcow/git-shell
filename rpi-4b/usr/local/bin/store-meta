@@ -1,0 +1,373 @@
+#!/usr/bin/env perl
+# store repo metadata into refs/info/self
+
+use strict;
+use warnings;
+
+use Carp ();
+use Data::Dumper ();
+use File::Basename;
+use Errno qw(:POSIX);
+use POSIX ();
+use File::Spec;
+use Socket qw(:crlf);
+
+use constant S_IFREG => 0100000;  # POSIX
+use constant S_IFLNK => 0120000;  # POSIX
+use constant S_IFDIR => 0040000;  # POSIX
+use constant S_IRDWR => 0000644;  # nonsense
+use constant S_IRDWX => 0000755;  # also nonsense
+use constant S_IUGOX => 0000111;  # what the x?
+     # (kind of looks like ugo+x, though.)
+
+# git.git:object.h
+#use constant S_IFINVALID => 0003000;
+#use constant S_IFGITLINK => 0160000;
+
+use constant st_mode => 2;
+use constant st_size => 7;
+use constant st_mtime => 9;
+# helps from perlcheat(1) :^)
+
+use FindBin;
+use lib $FindBin::RealBin;
+use IPC::Unix;
+
+use Getopt::Long qw(GetOptions);
+Getopt::Long::Configure qw( gnu_compat bundling permute no_getopt_compat );
+GetOptions(
+	'm=s@' => \my @mesg,
+	'h|help' => \my $help,
+	'n|nono' => \my $nono,
+	'grep-tree=s' => \my $tfcode,
+	'grep-blob=s' => \my $bfcode,
+) or usage(1);
+usage(0) if $help;
+1 <= @ARGV && @ARGV <= 3 or usage(1);
+sub usage
+{
+	my $err = shift;
+	my $mesg = "usage: $0 [-h|-help] [-n|--nono] [-m MESG] [--] [top [[repo] target]]\n";
+	$err == 0 ? do { print $mesg; exit 0 } : die $mesg;
+}
+
+# Declarations that Perl must see before compiling these callbacks
+our ($name, $path, $mode, $size);
+
+my $tf = !defined $tfcode ? undef : eval <<CODE || die "eval <tree-filter> failed: $@";
+sub {
+# line 1 "<tree-filter>"
+$tfcode
+}
+CODE
+
+my $bf = !defined $bfcode ? undef : eval <<CODE || die "eval <blob-filter> failed: $@";
+sub {
+# line 1 "<blob-filter>"
+$bfcode
+}
+CODE
+
+my $top = shift || '.';
+my $target = pop;
+my $repo = pop || $top;
+
+unless (@mesg) {
+	if ($repo ne $top) {
+		# Even if we will be chomped later anyways,
+		# it doesn't hurt to chomp NOW
+		chomp (my $top_name = Data::Dumper->new([$top])
+			->Terse(1)->Indent(0)->Useqq(1)->Dump());
+		push @mesg, "Snapshot of $top_name";
+	}
+	else {
+		push @mesg, "Snapshot!";
+	}
+}
+chomp @mesg;
+
+my $me = IPC::Unix->new(
+	exe => 'git',
+	env => {
+		GIT_DIR => $repo,
+		GIT_AUTHOR_NAME => basename($0),
+	},
+);
+my $to = $target || 'refs/info/self';
+
+HOOK:
+foreach my $try_me (qw( sm-hooks hooks )) {
+	my $pre_update = File::Spec->catfile(
+		$me->{'env'}->{'GIT_DIR'}, $try_me, 'pre-update'
+	);
+	if (-f $pre_update && -x _) {
+		IPC::Unix->new(
+			exe => File::Spec->catfile($try_me, 'pre-update'),
+			cwd => $me->{'env'}->{'GIT_DIR'},
+		)->run->ok;
+		last HOOK;
+	}
+}
+
+my $parent = do {
+	my $chld = $me->pipe(
+		qw(rev-parse --quiet --verify) => $to,
+		{ no => [qw(STDIN)] }
+	);
+	my $head = readline $chld->{'stdout'};
+	my $exit = $chld->reap >> 8;
+	# fatal error (such as "not a git repository")
+	die "git died with exit status $exit; stopped" if $exit == 128;
+	chomp $head if $head;
+
+	$exit ? undef : $head;
+};
+
+my $gitaid = pipehead($me => qw(var GIT_AUTHOR_IDENT));
+my @bigtree = hashent($me, '', $top);
+sortent([\@bigtree]);
+my @buf = forment($me, [\@bigtree]);
+print STDERR for @buf;
+my (undef, undef, undef, $hash) = @bigtree;
+my $gitcid = pipehead($me => qw(var GIT_COMMITTER_IDENT));
+my $commit = mkobj($me, 'commit', sub {
+	my $in = shift;
+	print $in "tree $hash\n";
+	print $in "parent $parent\n" if $parent;
+	print $in "author $gitaid\n";
+	print $in "committer $gitcid\n";
+	print $in "\n";
+	print $in "$_\n\n" for @mesg;
+	print $in $_ for @buf;
+	close $in;
+});
+$me->run(qw( update-ref ), $to, $commit)->ok unless $nono;
+print "update $commit $to\n";
+
+HOOK:
+foreach my $try_me (qw( sm-hooks hooks )) {
+	my $post_update = File::Spec->catfile(
+		$me->{'env'}->{'GIT_DIR'}, $try_me, 'post-update'
+	);
+	if (-f $post_update && -x _) {
+		IPC::Unix->new(
+			exe => File::Spec->catfile($try_me, 'post-update'),
+			cwd => $me->{'env'}->{'GIT_DIR'},
+		)->run->ok;
+		last HOOK;
+	}
+}
+
+sub hashent
+{
+	my ($me, $git_path, $file_path) = @_;
+	my @ls;
+	my @stat = lstat $file_path or die "lstat $file_path: $!";
+	if (-d _) {
+		opendir(my $dh, $file_path) or die "opendir $file_path: $!";
+		my $chld = $me->pipe(qw(mktree -z));
+		my ($wtr, $rdr) = @$chld{qw(stdin stdout)};
+		my $wrtln = sub {
+			#my ($mode, $type, $hash, $name) = @_;
+			local $/ = "\0";
+			print $wtr sprintf "%06o %s %s\t%s$/", @_;
+		};
+		# Very easily overridden, if we just alias it to
+		# $_.  So give it a real name and forget about
+		# the reprecussions...
+		while (my $name = readdir($dh)) {
+			next unless File::Spec->no_upwards($name);
+			my $sub_path = File::Spec->catfile($file_path, $name);
+			my $uni_path = $git_path . $name;
+			my @stat = lstat $sub_path or die "lstat $sub_path: $!";
+			my ($mode, $mtime) = @stat[st_mode, st_mtime];
+			if ($tf) {
+				local $::name = $name;
+				local $::path = $uni_path;
+				local $::mode = $mode;
+				local $::size = $stat[st_size];
+				next unless $tf->();
+			}
+			else {
+				# git fsck --strict would absolutely hate these names
+				next if grep $name eq $_, qw( . .. .git );
+				next if $uni_path eq 'objects' || $uni_path eq '';
+				next if $uni_path eq 'refs/info';
+			}
+			if (-d _) {
+				# Recursion!
+				# XXX: maybe a hashent() that doesn't call
+				# lstat would be nicer for this
+				my (undef, undef, undef, $hash, $size, $tree) =
+					hashent($me, "$uni_path/", $sub_path);
+				# mode 040000
+				$wrtln->(S_IFDIR, "tree", $hash, $name);
+				push @ls, [$mode, $mtime, "$uni_path/", $hash, $size, $tree];
+			}
+			elsif (-l _) {
+				my $Ln = readlink($sub_path) or die "readlink $sub_path: $!";
+				my $hash = mkobj($me, "blob" => sub {
+					my $in = shift;
+					print $in $Ln;
+					close $in;
+				});
+				# mode 120000
+				$wrtln->(S_IFLNK, "blob", $hash, $name);
+				push @ls, [$mode, $mtime, $uni_path, $hash, $stat[st_size]];
+			}
+			elsif (-r _) {
+				my $hash = do { if ($bf) {
+					local $::name = $name;
+					local $::path = $uni_path;
+					local $::mode = $mode;
+					local $::size = $stat[st_size];
+					local $_;
+					mkobj($me, "blob", $sub_path => $bf);
+				}
+				else {
+					mkobj($me, "blob", $sub_path => sub {
+						if ($uni_path eq 'info/refs') {
+							return !(m*^[[:xdigit:]]+\trefs/info(/|$)*);
+						}
+						if ($uni_path eq 'packed-refs') {
+							return !(m*^[[:xdigit:]]+ refs/info(/|$)*);
+						}
+						1;
+					});
+				} };
+				# mode 100{644,755}
+				my $git_mode = S_IFREG | ($mode & S_IUGOX ? S_IRDWX : S_IRDWR);
+				$wrtln->($git_mode, "blob", $hash, $name);
+				push @ls, [$mode, $mtime, $uni_path, $hash, $stat[st_size]];
+			}
+		}
+		close $wtr;
+		my $hash = <$rdr>;
+		$chld->ok;
+		chomp $hash;
+
+		# The tree size is something "useful", i guess...
+		$chld = $me->call(qw(--literal-pathspecs cat-file -s) => $hash, { plz => ['STDERR'] });
+		$chld->{'stderr'}->close;  # swallowed by the void
+		my $size = $chld->{'stdout'}->getline;
+		if ($chld->ok) {
+			chomp $size;
+		} else {
+			$size = '-';
+		}
+		return (@stat[st_mode, st_mtime], '.', $hash, $size, \@ls);
+	}
+	$! = ENOTDIR;
+	die "$file_path: $!";
+}
+
+sub mkobj
+{
+	local $/;
+	my ($me, $type, $file, $grep) = @_;
+	my $iscb = UNIVERSAL::isa($file, 'CODE');
+	my ($chld, $hash);
+	my @HOBJ_ARGS = (qw(hash-object -w), '-t' => $type);
+	if ($iscb || $grep) {
+		$chld = $me->pipe(@HOBJ_ARGS, '--stdin');
+		if ($iscb) {
+			$/ = $LF;
+			$file->(@$chld{qw(stdin stdout)});
+		}
+		else {
+			my $cin = $chld->{'stdin'};
+			open my $fh, "<", $file or die "open $file: $!\n";
+			binmode $fh;
+			$/ = $LF;
+			while (<$fh>) {
+				$grep->() or next if $grep;
+				print $cin $_ or die $!;
+			}
+			close $fh or warn "close $file: $!";
+		}
+	}
+	else {
+		$chld = $me->call(@HOBJ_ARGS, '--no-filters', '--', $file);
+	}
+	$/ = "\n";
+	$chld->{'stdin'}->close;
+	$hash = $chld->{'stdout'}->getline;
+	$chld->ok;  chomp $hash;   $hash;
+}
+
+sub pipehead
+{
+	my $me = shift;
+	my $chld = $me->call(@_);
+	local $/ = "\n";
+	my $line = $chld->{'stdout'}->getline;
+	$chld->{'stdout'}->close; $chld->ok;
+	chomp $line;
+	$line;
+}
+
+sub sortent
+{
+	my ($tree) = @_;
+	@$tree = sort {
+		$a->[2] cmp $b->[2]
+	} @$tree;
+	foreach (@$tree) {
+		sortent($_->[5]) if ( @$_ > 5 );
+	}
+}
+
+sub forment
+{
+	my ($me, $tree) = splice(@_, 0, 2);
+	my @buf;
+
+	my $max_size_wd = shift || 0;
+	unless ($max_size_wd) {
+		my @stack = @$tree;
+		while (@stack) {
+			my $node = pop @stack;
+			my $sizw = length($node->[4]);
+			$max_size_wd = $sizw if $sizw > $max_size_wd;
+			if ( @$node > 5 ) {
+				push @stack, @{$node->[5]};
+			}
+		}
+	}
+
+	my $git_hash_wd = shift;
+	unless ($git_hash_wd) {
+		# Normally we can only use the empty tree as it always exists.
+		# Luckily, we have a tree!  So we can just use that instead.
+		my $chld = $me->call(qw(rev-parse --quiet --short --verify), $tree->[0]->[3]);
+		my $line = $chld->{'stdout'}->getline;
+		if ($chld->reap == 0) {
+			chomp $line;
+			$git_hash_wd = length $line;
+		}
+		else {
+			$git_hash_wd = 4;
+		}
+	}
+
+	foreach my $ent (@$tree) {
+		my ($mode, $mtime, $path, $hash, $size, $chld) = @$ent;
+		push @buf, sprintf "%06o %s %*d %s %s\n", (
+			$mode, substr($hash, 0, $git_hash_wd),
+			$max_size_wd, $size, fordate($mtime),
+			$path,
+		);
+		push @buf, forment($me, $chld, $max_size_wd, $git_hash_wd) if $chld;
+	}
+	@buf;
+}
+
+sub fordate
+{
+	my ($time) = @_;
+	my $lc_time = POSIX::setlocale(&POSIX::LC_TIME, 'C');
+	my @struct_tm = gmtime($time);  # this will do for now
+	my $fmt = POSIX::strftime("%b %d %Y %H:%M:%S", @struct_tm);
+	POSIX::setlocale(&POSIX::LC_TIME, $lc_time);
+	$fmt;
+}

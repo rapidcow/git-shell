@@ -1,0 +1,75 @@
+#!/usr/bin/env perl
+
+use Text::ParseWords;
+use Data::Dumper ();
+use Config;
+
+use Fcntl qw(:flock);
+
+sub LOG
+{
+	# In case we are blocked by flock
+	my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
+	push @mesg, @_;
+	chomp @mesg;
+	open my $LOG, '>>log' or die "log error: $!\n";
+	flock($LOG, LOCK_EX) or die "log error: $!\n";
+	print $LOG @mesg, "\n" or die "log error: $!\n";
+	flock($LOG, LOCK_UN) or die "log error: $!\n";
+	close $LOG or die "log error: $!\n";
+}
+
+my $nextion = $ENV{'SSH_CONNECTION'};
+my ($peer_addr, $port_port, $serv_addr, $serv_port) = split ' ', $nextion;
+
+$peer_info = $peer_addr || '';
+if (exists $ENV{'SSH_USER_AUTH'}) {
+	unless (eval {
+		my $auth = $ENV{'SSH_USER_AUTH'};
+		open my $authinfo, '<', $ENV{'SSH_USER_AUTH'} or die "open $auth: $!\n";
+		my $slurpee = do { local $/; <$authinfo> };
+		chomp $slurpee if defined $slurpee;
+		close $authinfo;
+		$peer_info .= " " if length $peer_info;
+		$peer_info .= Data::Dumper->new([$slurpee])->Terse(1)->Useqq(1)->Indent(0)->Dump;
+		chomp $peer_info;
+		1;
+	}) {
+		LOG ("error reading SSH_USER_AUTH: $err");
+	}
+}
+$peer_info ||= '???';
+
+my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
+my @words = defined $command ? shellwords($command) : ();
+
+if (not @words) {
+	exec 'git-shell-commands/no-interactive-login';
+	die "exec error: $!\n";
+}
+
+{
+	LOG "from $peer_info: talking in git protocol $ENV{GIT_PROTOCOL}"
+		if exists $ENV{GIT_PROTOCOL};
+	LOG "from $peer_info: WELCOME ",
+		Data::Dumper->new([$command])->Terse(1)->Indent(0)->Useqq(1)->Dump,
+		" (parsed ",
+		sprintf ("[%s]", join ', ', map {
+			chomp (my $dump = Data::Dumper->new([$_])->Terse(1)->Indent(0)->Useqq(1)->Dump);
+			$dump;
+		} @words),
+		")";
+}
+
+system 'git-annex-shell', '-c', $command;
+	defined $? or die "exec error: $!\n";
+
+{
+	LOG "from $peer_info: shell completed with code ", $? >> 8,
+		($? & 127 ? do {
+			my @sig_name = split ' ', $Config{'sig_name'};
+			my $sig_name = $sig_name[$? & 127];
+			$sig_name ? " SIG$signame" : " signal " . $? & 127;
+		} : ""),
+		($? & 128 ? " (core dumped)" : "");
+}
