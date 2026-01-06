@@ -142,6 +142,7 @@ unless ($user_id) {
 }
 
 $ENV{'REMOTE_USER'} = $user_id;
+$peer_info .= " $user_id ($user_have)";
 
 my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
 my @words = defined $command ? shellwords($command) : ();
