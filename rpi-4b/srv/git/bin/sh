@@ -104,10 +104,10 @@ KEY:
 		}) {
 			# Skip options -- the crude way...
 			if (/\G((?:"(?:\\"|[^"])*"|\S)*)\s+/gc) {
-				my $o = stringify($1);
-				LOG <<EOM;
-[$peer_info] DEBUG parse line $.: skip ssh option $o
-EOM
+#				my $o = stringify($1);
+#				LOG <<EOM;
+#[$peer_info] DEBUG parse line $.: skip ssh option $o
+#EOM
 			}
 		}
 		my ($type, $key, $comment) = /\G(\S+)\s*/gc;
@@ -125,7 +125,7 @@ EOM
 			next KEY;
 		}
 		if ($user_have eq "$type $key") {
-			LOG "[$peer_info] You are $comment!\n";
+#			LOG "[$peer_info] You are $comment!\n";
 			$user_id = $comment;
 			last KEY;
 		}
