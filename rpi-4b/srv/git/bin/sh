@@ -103,14 +103,14 @@ KEY:
 			@keyword
 		}) {
 			# Skip options -- the crude way...
-			if (/\G("(?:\\"|[^"])*"|\S)*\s+/gc) {
+			if (/\G((?:"(?:\\"|[^"])*"|\S)*)\s+/gc) {
 				my $o = stringify($1);
 				LOG <<EOM;
 [$peer_info] DEBUG parse line $.: skip ssh option $o
 EOM
 			}
 		}
-		my ($type, $key, $comment) = /\G(\S+)/gc;
+		my ($type, $key, $comment) = /\G(\S+)\s*/gc;
 		if (!$type || !$key) {
 			LOG "[$peer_info] error parse line $.: "
 			, "missing everything: "
