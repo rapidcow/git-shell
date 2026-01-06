@@ -19,26 +19,126 @@ sub LOG
 	close $LOG or die "log error: $!\n";
 }
 
-my $nextion = $ENV{'SSH_CONNECTION'};
-my ($peer_addr, $port_port, $serv_addr, $serv_port) = split ' ', $nextion;
+sub stringify
+{
+	chomp (my @ret = Data::Dumper->new(\@_)
+		->Terse(1)->Indent(0)->Useqq(1)->Dump);
+	wantarray ? @ret : $ret[0];
+}
 
-$peer_info = $peer_addr || '';
-if (exists $ENV{'SSH_USER_AUTH'}) {
-	unless (eval {
-		my $auth = $ENV{'SSH_USER_AUTH'};
-		open my $authinfo, '<', $ENV{'SSH_USER_AUTH'} or die "open $auth: $!\n";
-		my $slurpee = do { local $/; <$authinfo> };
-		#chomp $slurpee if defined $slurpee;
-		close $authinfo;
-		$peer_info .= " " if length $peer_info;
-		$peer_info .= Data::Dumper->new([$slurpee])->Terse(1)->Useqq(1)->Indent(0)->Dump;
-		chomp $peer_info;
+my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
+	my $nextion = $ENV{'SSH_CONNECTION'};
+	$nextion or die "error: SSH_CONNECTION unset\n";
+	my @nextion = split ' ', $nextion, 5;
+	if (@nextion < 4 || grep { !$_ } @nextion) {
+		LOG "error parsing SSH_CONNECTION: some ",
+		"untrue values in: ", stringify(\@nextion);
+	}
+	@nextion;
+};
+my $peer_info = "$peer_addr:$peer_port => $host_addr:$host_port";
+
+my @user_auth = do {
+	my $user_auth = $ENV{'SSH_USER_AUTH'};
+	$user_auth or die "error: SSH_USER_AUTH unset\n";
+	my @user_auth;
+	eval {
+		open my $fh, '<', $user_auth or die "open: $!";
+		chomp (@user_auth = <$fh>);
+		close $fh or LOG "[$peer_info] W: close error: $!";
 		1;
-	}) {
-		LOG ("error reading SSH_USER_AUTH: $err");
+	} or do {
+		LOG "[$peer_info] error reading user auth at $user_auth: $@";
+		die "internal error, sorry\n";
+	};
+	@user_auth;
+};
+
+my $user_have;
+foreach (@user_auth) {
+	if (/^publickey /g) {
+		my $user_have = substr $_, pos;
+		last;
 	}
 }
-$peer_info ||= '???';
+$user_have or die <<WOW;
+How did you make it here without publickey authentication?
+WOW
+
+my $user_id;
+eval {
+	# Parse $HOME/.ssh/authorized_keys per sshd(8)
+	open my $keys, '<', '.ssh/authorized_keys';
+KEY:
+	while (<$keys>) {
+		chomp;  s/^\s+|\s+$/;
+		next if /^$/ || /^#/;   # blank lines or comments
+
+		my $line = stringify($_);
+
+		# Skip options
+		my @keyword = qw(
+			agent-forwarding     no-agent-forwarding
+			cert-authority
+			command
+			environment
+			expiry-time
+			from
+			permitlisten
+			permitopen
+			port-forwarding      no-port-forwarding
+			principals
+			pty                  no-pty
+			no-touch-required
+			verify-required
+			restrict
+			tunnel
+			user-rc              no-user-rc
+			X11-forwarding       no-X11-forwarding
+		);
+		pos = 0;
+		if (do {
+			my $ln = $_;
+			grep { rindex($ln, $_, 0) == 0 }
+			@keyword
+		}) {
+			# Skip options -- the crude way...
+			if (/\G("(?:\\"|[^"])*"|\S)*\s+/gc) {
+				my $o = stringify($1);
+				LOG <<EOM;
+[$peer_info] DEBUG parse line $.: skip ssh option $o
+EOM
+			}
+		}
+		my ($type, $key, $comment) = /\G(\S+)/gc;
+		if (!$type || !$key) {
+			LOG "[$peer_info] error parse line $.: "
+			, "missing everything: "
+			, "(split fields ", stringify([
+				$type, $key, $comment
+			]), "?)";
+			next KEY;
+		}
+		if (!$comment) {
+			LOG "[$peer_info] error parse line $.: "
+			, "key must be commented";
+			next KEY;
+		}
+		if ($user_have eq "$type $key") {
+			LOG "[$peer_info] You are $comment!\n";
+			$user_id = $comment;
+			last KEY;
+		}
+	}
+} or do {
+	LOG "[$peer_info] error processing authorized_keys: $@";
+	die "internal error, sorry\n";
+};
+
+unless ($user_id) {
+	LOG "[$peer_info] could not look up who is: $user_have";
+	die "internal error, sorry";
+}
 
 my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
 my @words = defined $command ? shellwords($command) : ();
