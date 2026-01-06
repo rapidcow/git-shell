@@ -57,7 +57,7 @@ my @user_auth = do {
 my $user_have;
 foreach (@user_auth) {
 	if (/^publickey /g) {
-		my $user_have = substr $_, pos;
+		$user_have = substr $_, pos;
 		last;
 	}
 }
