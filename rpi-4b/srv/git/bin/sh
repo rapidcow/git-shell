@@ -130,6 +130,7 @@ EOM
 			last KEY;
 		}
 	}
+	1;
 } or do {
 	LOG "[$peer_info] error processing authorized_keys: $@";
 	die "internal error, sorry\n";
@@ -139,6 +140,8 @@ unless ($user_id) {
 	LOG "[$peer_info] could not look up who is: $user_have";
 	die "internal error, sorry";
 }
+
+$ENV{'REMOTE_USER'} = $user_id;
 
 my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
 my @words = defined $command ? shellwords($command) : ();
