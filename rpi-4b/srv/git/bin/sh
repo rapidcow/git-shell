@@ -28,7 +28,7 @@ if (exists $ENV{'SSH_USER_AUTH'}) {
 		my $auth = $ENV{'SSH_USER_AUTH'};
 		open my $authinfo, '<', $ENV{'SSH_USER_AUTH'} or die "open $auth: $!\n";
 		my $slurpee = do { local $/; <$authinfo> };
-		chomp $slurpee if defined $slurpee;
+		#chomp $slurpee if defined $slurpee;
 		close $authinfo;
 		$peer_info .= " " if length $peer_info;
 		$peer_info .= Data::Dumper->new([$slurpee])->Terse(1)->Useqq(1)->Indent(0)->Dump;
