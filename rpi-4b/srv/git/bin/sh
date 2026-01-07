@@ -273,7 +273,7 @@ if (!@words) {
 	LOG "from $peer_info: exec (none)";
 	$" = "\n";
 	die <<EOM;
-Hello $user_fullname. You've successfully authenticated,
+Hello $user_name. You've successfully authenticated,
 but I do not provide interactive shell access. Please
 pass one of the following sanctioned commands instead:
 

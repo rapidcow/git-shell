@@ -30,6 +30,7 @@ int main(int argc, char *argv[])
 			     "-F = name <email> (suitable for Git commits)\n"
 			     );
 			exit(EXIT_SUCCESS);
+			break;
 		case 'n':
 			flags = HAZ_NAME;
 			break;
@@ -49,6 +50,7 @@ int main(int argc, char *argv[])
 	}
 
 	char *envname;
+	fprintf(stderr, "flag = %d\n", flags);
 	if (flags & HAZ_NAME && flags & HAZ_MAIL) {
 		envname = "REMOTE_USERNAME";
 	}

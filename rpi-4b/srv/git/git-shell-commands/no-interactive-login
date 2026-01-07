@@ -1,4 +1,0 @@
-#!/bin/sh
-printf '%s\n' "Hello $REMOTE_USER. You've successfully authenticated,"
-printf '%s\n' "but I do not provide interactive shell access."
-exit 128
