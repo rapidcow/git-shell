@@ -36,6 +36,13 @@ sub hash;
 sub deref;
 
 # main
+use Getopt::Long qw(GetOptions);
+Getopt::Long::Configure(qw( gnu_compat bundling permute no_getopt_compat ));
+GetOptions(
+	'bin=s' => \my $bin,
+) or die "usage: $0 [--bin PATH]\n";
+my $Bin = $bin || 'store-meta';
+
 defined $ENV{GIT_DIR} or die "define GIT_DIR\n";
 chdir $ENV{GIT_DIR} or die "chdir GIT_DIR: $!\n";
 
@@ -96,7 +103,7 @@ push @message, join "\n", (
 	"deleted:", delta @delete
 ) if @delete;
 
-exec 'store-meta', '-s', map (( -m => $_ ), @message),
+exec $Bin, '-s', map (( -m => $_ ), @message),
 	@trailer ? ( -m => join ("\n", @trailer) ) : (),
 	'.' => 'refs/info/self';
 die "exec error: $!\n";
