@@ -50,7 +50,6 @@ int main(int argc, char *argv[])
 	}
 
 	char *envname;
-	fprintf(stderr, "flag = %d\n", flags);
 	if (flags & HAZ_NAME && flags & HAZ_MAIL) {
 		envname = "REMOTE_IDENT";
 	}
