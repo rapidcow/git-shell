@@ -144,29 +144,124 @@ unless ($user_id) {
 $ENV{'REMOTE_USER'} = $user_id;
 $peer_info .= " $user_id (publickey $user_have)";
 
+my @other_ok = grep { $_ ne 'no-interactive-login' } do {
+	my @ok;
+	opendir my $dh, 'git-shell-commands' &&
+	@ok = File::Spec->no_upwards(readdir $dh) &&
+	closedir();
+	grep { -f File::Spec->catfile('git-shell-commands') && -x $_ } @ok;
+};
+my @git_ok = qw(version upload-pack receive-pack upload-archive annex-version annex-shell);
+
 my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
 my @words = defined $command ? shellwords($command) : ();
 
-if (not @words) {
-	exec 'git-shell-commands/no-interactive-login';
-	die "exec error: $!\n";
+if (!@words) {
+	LOG "from $peer_info: exec (none)";
+	$" = "\n";
+	die <<EOM;
+Hello $REMOTE_USER. You've successfully authenticated,
+but I do not provide interactive shell access. Please
+pass one of the following sanctioned commands instead:
+
+@other_ok
+@{[map { "git-$_" } @git_ok]}
+EOM
 }
 
-{
-	LOG "from $peer_info: talking in git protocol $ENV{GIT_PROTOCOL}"
-		if exists $ENV{GIT_PROTOCOL};
-	LOG "from $peer_info: WELCOME ",
-		Data::Dumper->new([$command])->Terse(1)->Indent(0)->Useqq(1)->Dump,
-		" (parsed ",
-		sprintf ("[%s]", join ', ', map {
-			chomp (my $dump = Data::Dumper->new([$_])->Terse(1)->Indent(0)->Useqq(1)->Dump);
-			$dump;
-		} @words),
-		")";
+LOG "from $peer_info: exec @{[stringify(\@words)]} (parsed @{[stringify($command)]})";
+
+# Normalize command
+if ($words[0] eq 'git-version') {
+	LOG "from $peer_info: usage error (git-version)\n";
+	die "error: Use git version (two words)\n";
+}
+if ($words[0] eq 'git') {
+	if (@words < 2) {
+		LOG "from $peer_info: REJ (insufficient git argv)"
+		die "error: git what?\n";
+	}
+	if ($words[1] eq 'annex') {
+		splice(@words, 0, 2) = 'git-annex'
+	}
+	# "version" is not a real subcommand, so it must not be merged
+	elsif ($words[1] eq 'version') {
+		my @argv = splice(@words, 0, 2);
+		foreach (@words) {
+			# Do not invoke --help, as it execs less and
+			# "breaks" the user out of the controlled shell
+			# ONLY parse -h, only!
+			if ($_ eq '-h' || $_ eq '--help') {
+				push @argv, '-h';
+				last;
+			}
+			if ($_ eq '--no-build-options' || $_ eq '--build-options') {
+				push @argv, $_;
+			}
+			else {
+				LOG "from $peer_info: REG (bad git version usage)";
+				die "usage: git version [--[no]-build-options]\n";
+			}
+		}
+		exec_please(@argv);
+	}
+	elsif (grep {$words[1] eq $_} @git_ok) {
+		splice(@words, 0, 2) = "git-$words[1]";
+	}
+	else {
+		LOG "from $peer_info: REJ (bad git word @{[$words[1]]})"
+		die "error: I do not allow this git subcommand.\n";
+	}
 }
 
-system 'git-annex-shell', '-c', $command;
-	defined $? or die "exec error: $!\n";
+if ($words[0] eq 'git-annex-version') {
+	LOG "from $peer_info: usage error (git-annex-version)\n";
+	die "error: Use git-annex version or git annex version\n";
+}
+if ($words[0] eq 'git-annex') {
+	if (@words < 2) {
+		LOG "from $peer_info: REJ (insufficient git-annex argv)";
+		die "git-annex what?\n";
+	}
+	# Handle version similarly
+	if ($words[1] eq 'annex') {
+		my @argv = splice(@words, 0, 2);
+		foreach (@words) {
+			# Do not invoke --help, as it execs less and
+			# "breaks" the user out of the controlled shell
+			# ONLY parse -h, only!
+			if ($_ eq '-h' || $_ eq '--help') {
+				push @argv, '-h';
+				last;
+			}
+			if ($_ eq '--no-build-options' || $_ eq '--build-options') {
+				push @argv, $_;
+			}
+			else {
+				LOG "from $peer_info: REG (bad git version usage)";
+				die "usage: git version [--[no]-build-options]\n";
+			}
+		}
+		exec_please(@argv);
+	}
+}
+elsif (grep { $_ eq $words[0] } @other_ok) {
+	my $exe = File::Spec->catfile('git-shell-commands', shift @words);
+	exec_please($exe, @words);
+}
+
+unless (grep { "git-$_" eq $words[0] } @git_ok) {
+	LOG "from $peer_info: BUG (how did we get here?)";
+	die "internal error, sorry\n";
+}
+if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-archive)) {
+	if (@words > 2) {
+		LOG "from $peer_info: too many args for $words[0]\n";
+		die "usage: $words[0] <directory>\n";
+	}
+	my $directory = shift;
+	verify_git_directory();
+}
 
 {
 	LOG "from $peer_info: shell completed with code ", $? >> 8,
