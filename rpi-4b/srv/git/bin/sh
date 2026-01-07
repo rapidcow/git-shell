@@ -356,6 +356,7 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 			$user_acf & X_OK or die "$user_id is not authorized ",
 				"to archive @{[stringify($directory)]} (X_OK)\n";
 		}
+		1;
 	} or do {
 		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
 		die $@;
@@ -381,6 +382,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 		unless ($user_acf & (R_OK | W_OK | A_OK)) {
 			die "$user_id is not authorized to run git-annex-shell\n";
 		}
+		1;
 	} or do {
 		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
 		die $@;
