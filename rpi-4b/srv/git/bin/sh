@@ -477,6 +477,7 @@ sub check_git_annex_repository
 sub getacl {
 	my ($uid, $dir) = @_;
 	my $acl;
+	local $ENV{'GIT_DIR'} = $dir;
 	$acl = try_xpipe('git', 'config', "shell.$uid.permission");
 	defined $acl or $acl = try_xpipe('git', 'config', "shell.permission");
 	defined $acl or $acl = '';
