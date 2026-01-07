@@ -6,6 +6,10 @@ use Config;
 
 use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use POSIX ();
+use User::pwent;
+
+use Encode;
+use Encode::Locale;
 
 use constant R_OK => 1;   # git-upload-pack
 use constant W_OK => 2;   # git-receive-pack    (clobber not ok)
@@ -40,10 +44,14 @@ sub DIE_DIE_DIE
 	exit -1;
 }
 
-my $peer_info;
+my $peer_info = '???';
 
 sub exec_please
 {
+	if (!@_) {
+		LOG "BUG: exec called with no arguments\n";
+		DIE_DIE_DIE;
+	}
 	defined (my $pid = fork) and
 	pipe my ($stat_reader, $stat_writer)
 		or goto ERRNO_DIE;
@@ -76,7 +84,7 @@ sub exec_please
 			fcntl($stat_writer, F_SETFD, $flags | FD_CLOEXEC)
 				or die "fcntl SETFD failed: $!\n";
 			LOG "exec @{[stringify(\@_)]}";
-			exec @_ or die "exec error: $!\n";
+			exec { $_[0] } @_ or die "exec error: $!\n";
 		};
 		print {$stat_writer} $@;
 		close $stat_writer;
@@ -87,6 +95,11 @@ sub exec_please
 
 ERRNO_DIE:
 	LOG "from $peer_info: error: exec @{[stringify(\@_)]}: $!\n";
+	DIE_DIE_DIE;
+}
+
+unless (chdir) {
+	LOG "chdir HOME: $!\n";
 	DIE_DIE_DIE;
 }
 
@@ -326,21 +339,22 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 	}
 	my $directory = check_directory($words[1]);
 	my $user_acl = getacl($user_id, $directory);
+	my $user_acf = parseacl($user_acl);
 	eval {
 		if ($words[0] eq 'git-upload-pack') {
-			$user_acl & R_OK or die "$user_id is not authorized ",
+			$user_acf & R_OK or die "$user_id is not authorized ",
 				"to read @{[stringify($directory)]} (R_OK)\n";
 		}
 		if ($words[0] eq 'git-receive-pack') {
-			$user_acl & (W_OK | A_OK) or die "$user_id is not authorized ",
+			$user_acf & (W_OK | A_OK) or die "$user_id is not authorized ",
 				"to push to @{[stringify($directory)]} (W_OK | A_OK)\n";
 		}
 		if ($words[0] eq 'git-upload-archive') {
-			$user_acl & X_OK or die "$user_id is not authorized ",
+			$user_acf & X_OK or die "$user_id is not authorized ",
 				"to archive @{[stringify($directory)]} (X_OK)\n";
 		}
 	} or do {
-		LOG "from $peer_info: acl=@{[aclstr($user_acl)]} $words[0] DENY: $@";
+		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
 		die $@;
 	};
 	exec_please(@words);
@@ -357,19 +371,92 @@ elsif ($words[0] eq 'git-annex-shell') {
 	}
 	my $directory = check_directory($words[2], expandhome => 1);
 	my $user_acl = getacl($user_id, $directory);
+	my $user_acf = parseacl($user_acl);
 	eval {
-		unless ($user_acl & (R_OK | W_OK | A_OK)) {
+		unless ($user_acf & (R_OK | W_OK | A_OK)) {
 			die "$user_id is not authorized to run git-annex-shell\n";
 		}
 	} or do {
-		LOG "from $peer_info: acl=@{[aclstr($user_acl)]} $words[0] DENY: $@";
+		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
 		die $@;
 	};
-	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acl & (W_OK | A_OK);
-	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acl & W_OK;
+	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
+	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
 	exec_please(@words);
 }
 else {
 	LOG "from $peer_info: BUG (how did command $word[0] make it here?)"
 	DIE_DIE_DIE;
+}
+
+sub check_directory
+{
+	my ($dir, %opt) = @_;
+	if ($opt{'expandhome'}) {
+		my $name;
+		if (my $pwent = getpwuid($<)) {
+			$name = $pwent->name;
+		} else {
+			$name = $ENV{'USER'} || '';
+		}
+		if ($dir =~ m!^/?~([^/]*)/?!g) {
+			my $user = $1;
+			# We're intentionally not traversing other users'
+			# directories; even if they exist in /etc/passwd.
+			if (length $user && $user ne $name) {
+				LOG "from $peer_info: path expansion "
+					, "forbidden: ~$user";
+				die "error: will not expand ~$user\n";
+			}
+			$dir = substr $dir, pos($dir);
+		}
+	}
+	if ($dir =~ m!^/!) {
+		LOG "from $peer_info: absolute path";
+		die "error: absolute path\n";
+	}
+	my @raw = split '/', $dir;
+	my @dir = ();
+	foreach my $seg (@raw) {
+		if ($seg eq '.') { next; }
+		if ($seg eq '..') {
+			unless (@dir) {
+				LOG "from $peer_info: directory traversal\n";
+				die "error: too many ..\n";
+			}
+			pop @dir; next;
+		}
+		my $useg;
+		unless (eval { $useg = decode("UTF-8", $dir) }) {
+			LOG "from $peer_info: path is not UTF-8\n";
+			die "error: directory has malformed UTF-8\n";
+		}
+		if ($useg =~ /[\000-\019\07f]/) {
+			LOG "from $peer_info: path has dirty controls\n";
+			die "error: ASCII controls found in directory\n";;
+		}
+		push @dir, $useg;
+	}
+	# XXX: this implies that server must run in a UTF-8 locale.
+	encode("UTF-8", join '/', @dir);
+}
+
+sub getacl {
+	my ($uid, $dir) = @_;
+	my $acl;
+	$acl = try_xpipe('git', 'config', "shell.$uid.permission");
+	defined $acl or $acl = try_xpipe('git', 'config', "shell.permission");
+	defined $acl or $acl = '';
+	return $acl;
+}
+
+sub parseacl {
+	my $flags = 0;
+	# Case matters
+	$flags |= R_OK * !!($acl =~ /r/);
+	$flags |= W_OK * !!($acl =~ /w/);
+	$flags |= X_OK * !!($acl =~ /x/);
+	$flags |= A_OK * !!($acl =~ /a/);
+	$flags |= S_OK * !!($acl =~ /s/);
+	return $flags;
 }
