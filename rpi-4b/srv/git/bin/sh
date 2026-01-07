@@ -115,6 +115,10 @@ my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
 	@nextion;
 };
 $peer_info = "$peer_addr:$peer_port => $host_addr:$host_port";
+$ENV{'REMOTE_ADDR'} = $peer_addr;
+$ENV{'REMOTE_PORT'} = $peer_port;
+$ENV{'SERVER_ADDR'} = $host_addr;
+$ENV{'SERVER_PORT'} = $host_port;
 
 my @user_auth = do {
 	my $user_auth = $ENV{'SSH_USER_AUTH'};
@@ -142,6 +146,7 @@ foreach (@user_auth) {
 $user_have or die <<WOW;
 How did you make it here without publickey authentication?
 WOW
+$ENV{'REMOTE_AUTH_PUBLICKEY'} = $user_have;
 
 my $user_id;
 my $user_name;
@@ -244,6 +249,7 @@ unless ($user_id) {
 }
 
 $ENV{'REMOTE_USER'} = $user_id;
+$ENV{'REMOTE_NAME'} = $user_name;
 $peer_info .= " $user_fullname (publickey $user_have)";
 
 my @other_ok = grep { $_ ne 'no-interactive-login' } do {
@@ -252,7 +258,7 @@ my @other_ok = grep { $_ ne 'no-interactive-login' } do {
 	opendir $dh, 'git-shell-commands' and
 	@ok = File::Spec->no_upwards(readdir $dh);
 	closedir($dh) if $dh;
-	grep { -f File::Spec->catfile('git-shell-commands') && -x $_ } @ok;
+	grep { -f File::Spec->catfile('git-shell-commands', $_) && -x _ } @ok;
 };
 my @git_ok = qw(version upload-pack receive-pack upload-archive annex-version annex-shell);
 
@@ -267,8 +273,7 @@ Hello $REMOTE_USER. You've successfully authenticated,
 but I do not provide interactive shell access. Please
 pass one of the following sanctioned commands instead:
 
-@other_ok
-@{[map { "git-$_" } @git_ok]}
+@{[@other_ok, map { "git-$_" } @git_ok]}
 EOM
 }
 
