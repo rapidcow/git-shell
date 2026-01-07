@@ -336,7 +336,7 @@ if ($words[0] eq 'git-annex') {
 		die "git-annex what?\n";
 	}
 	# Handle version similarly
-	if ($words[1] eq 'annex') {
+	if ($words[1] eq 'version') {
 		my @argv = splice(@words, 0, 2);
 		foreach (@words) {
 			# Do not invoke --help, as it execs less and
