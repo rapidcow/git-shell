@@ -516,6 +516,6 @@ eval {
 	unless (close $chld) {
 		die "$exe error: wstat $? (code @{[$? >> 8]})\n";
 	}
-}; #or LOG "from $peer_info [DEBUG] xpipe: $@";
+} or LOG "from $peer_info [DEBUG] xpipe: $@";
 	wantarray ? @ret : $ret;
 }
