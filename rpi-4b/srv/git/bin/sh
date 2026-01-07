@@ -58,7 +58,7 @@ sub exec_please
 		or goto ERRNO_DIE;
 	if ($pid) {
 		close $stat_writer;
-		LOG "fork child $pid\n";
+		LOG "from $peer_info: fork child $pid\n";
 		my $mesg = <$stat_reader>;
 		if (defined $mesg) {
 			chomp $mesg;
@@ -68,7 +68,7 @@ sub exec_please
 		close $stat_reader;
 		waitpid $pid, 0;
 		my $code = $? >> 8;
-		LOG "from $peer_info: child exited with code ", $code,
+		LOG "from $peer_info: child $pid exited with code ", $code,
 			($? & 127 ? do {
 				my @sig_name = split ' ', $Config{'sig_name'};
 				my $sig_name = $sig_name[$? & 127];
