@@ -10,6 +10,7 @@ use User::pwent;
 
 use Encode;
 use Encode::Locale;
+use File::Spec;
 
 use constant R_OK => 1;   # git-upload-pack
 use constant W_OK => 2;   # git-receive-pack    (clobber not ok)
@@ -224,9 +225,10 @@ $peer_info .= " $user_id (publickey $user_have)";
 
 my @other_ok = grep { $_ ne 'no-interactive-login' } do {
 	my @ok;
-	opendir my $dh, 'git-shell-commands' &&
-	@ok = File::Spec->no_upwards(readdir $dh) &&
-	closedir();
+	my $dh;
+	opendir $dh, 'git-shell-commands' and
+	@ok = File::Spec->no_upwards(readdir $dh);
+	closedir($dh) if $dh;
 	grep { -f File::Spec->catfile('git-shell-commands') && -x $_ } @ok;
 };
 my @git_ok = qw(version upload-pack receive-pack upload-archive annex-version annex-shell);
@@ -256,11 +258,11 @@ if ($words[0] eq 'git-version') {
 }
 if ($words[0] eq 'git') {
 	if (@words < 2) {
-		LOG "from $peer_info: REJ (insufficient git argv)"
+		LOG "from $peer_info: REJ (insufficient git argv)";
 		die "error: git what?\n";
 	}
 	if ($words[1] eq 'annex') {
-		splice(@words, 0, 2) = 'git-annex'
+		splice @words, 0, 2 => ('git-annex');
 	}
 	# "version" is not a real subcommand, so it must not be merged
 	elsif ($words[1] eq 'version') {
@@ -284,10 +286,10 @@ if ($words[0] eq 'git') {
 		exec_please(@argv);
 	}
 	elsif (grep {$words[1] eq $_} @git_ok) {
-		splice(@words, 0, 2) = "git-$words[1]";
+		splice @words, 0, 2 => ("git-$words[1]");
 	}
 	else {
-		LOG "from $peer_info: REJ (bad git word @{[$words[1]]})"
+		LOG "from $peer_info: REJ (bad git word @{[$words[1]]})";
 		die "error: I do not allow this git subcommand.\n";
 	}
 }
@@ -385,7 +387,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	exec_please(@words);
 }
 else {
-	LOG "from $peer_info: BUG (how did command $word[0] make it here?)"
+	LOG "from $peer_info: BUG (how did command $word[0] make it here?)";
 	DIE_DIE_DIE;
 }
 
@@ -447,6 +449,7 @@ sub getacl {
 	$acl = try_xpipe('git', 'config', "shell.$uid.permission");
 	defined $acl or $acl = try_xpipe('git', 'config', "shell.permission");
 	defined $acl or $acl = '';
+	chomp $acl;
 	return $acl;
 }
 
@@ -459,4 +462,28 @@ sub parseacl {
 	$flags |= A_OK * !!($acl =~ /a/);
 	$flags |= S_OK * !!($acl =~ /s/);
 	return $flags;
+}
+
+sub try_xpipe
+{
+	local ($.);
+	my ($ret, @ret);
+	my $exe = shift;
+eval {
+	my $chld;
+	if ($] < 5.006) {
+		require Symbol;
+		$chld = Symbol::gensym;
+	}
+	open $chld, '-|', $exe, @_ or die "$exe: fork error: $!\n";
+	{
+		local $! = 0;
+		if (wantarray) { @ret = <$git> } else { $ret = <$git> }
+		$! and die "$exe: read error at line $.: $!\n";
+	}
+	unless (close $chld) {
+		die "$exe error: wstat $? (code @{[$? >> 8]})\n";
+	}
+}; #or LOG "from $peer_info [DEBUG] xpipe: $@";
+	wantarray ? @ret : $ret;
 }
