@@ -275,7 +275,7 @@ Hello $REMOTE_USER. You've successfully authenticated,
 but I do not provide interactive shell access. Please
 pass one of the following sanctioned commands instead:
 
-@{[ @other_ok, map { "git-$_" =~ s/-(version)/$1/gr } @git_ok ]}
+@{[ @other_ok, map { "git-$_" =~ s/-(version)/ $1/gr } @git_ok ]}
 EOM
 }
 
