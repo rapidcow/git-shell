@@ -511,7 +511,7 @@ eval {
 	open $chld, '-|', $exe, @_ or die "$exe: fork error: $!\n";
 	{
 		local $! = 0;
-		if (wantarray) { @ret = <$git> } else { $ret = <$git> }
+		if (wantarray) { @ret = <$chld> } else { $ret = <$chld> }
 		$! and die "$exe: read error at line $.: $!\n";
 	}
 	unless (close $chld) {
