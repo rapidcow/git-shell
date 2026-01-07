@@ -486,6 +486,7 @@ sub getacl {
 }
 
 sub parseacl {
+	my $acl = shift;
 	my $flags = 0;
 	# Case matters
 	$flags |= R_OK * !!($acl =~ /r/);
