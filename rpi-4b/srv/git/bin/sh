@@ -418,8 +418,6 @@ sub check_directory
 		die "error: absolute path\n";
 	}
 	my @raw = split '/', $dir;
-	use Data::Dumper;
-	print STDERR Dumper { dir => $dir, raw => \@raw };
 	my @dir = ();
 	foreach my $seg (@raw) {
 		unless (length $seg) { next; }
@@ -432,7 +430,7 @@ sub check_directory
 			pop @dir; next;
 		}
 		my $useg;
-		unless (eval { $useg = decode("UTF-8", $dir); 1 }) {
+		unless (eval { $useg = decode("UTF-8", $seg); 1 }) {
 			LOG "from $peer_info: path is not UTF-8\n";
 			die "error: directory has malformed UTF-8\n";
 		}
