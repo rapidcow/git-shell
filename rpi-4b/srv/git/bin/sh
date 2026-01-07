@@ -75,7 +75,8 @@ sub exec_please
 				$sig_name ? " SIG$signame" : " signal " . $? & 127;
 			} : ""),
 			($? & 128 ? " (core dumped)" : "");
-		return $code;
+		POSIX::raise($? & 127) if $? & 127;
+		exit $code;
 	}
 	else {
 		close $chld_reader;
