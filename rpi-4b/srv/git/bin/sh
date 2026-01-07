@@ -499,6 +499,7 @@ sub parseacl {
 sub try_xpipe
 {
 	local ($.);
+	local $SIG{'PIPE'} = 'IGN';  # stfu sigpipe <3
 	my ($ret, @ret);
 	my $exe = shift;
 eval {
@@ -517,5 +518,6 @@ eval {
 		die "$exe error: wstat $? (code @{[$? >> 8]})\n";
 	}
 } or LOG "from $peer_info [DEBUG] xpipe: $@";
+	LOG "[DEBUG] xpipe: ret " => stringify(wantarray ? \@ret : $ret);
 	wantarray ? @ret : $ret;
 }
