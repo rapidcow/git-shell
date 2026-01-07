@@ -249,7 +249,7 @@ pass one of the following sanctioned commands instead:
 EOM
 }
 
-LOG "from $peer_info: exec @{[stringify(\@words)]} (parsed @{[stringify($command)]})";
+LOG "from $peer_info: exec @{[stringify(\@words)]} (originally @{[stringify($command)]})";
 
 # Normalize command
 if ($words[0] eq 'git-version') {
