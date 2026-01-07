@@ -466,7 +466,7 @@ sub check_git_annex_repository
 	my $dir = shift;
 	unless (
 		-e File::Spec->catfile($dir, 'annex', 'index') &&
-		-e File::Spec->catfile($dir, 'annex', 'objects)
+		-e File::Spec->catfile($dir, 'annex', 'objects')
 	) {
 		$@ = "error: not a git-annex repository: " . stringify($dir);
 		LOG "from $peer_info: $@";
