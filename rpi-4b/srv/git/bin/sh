@@ -340,6 +340,7 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 		die "usage: $words[0] <directory>\n";
 	}
 	my $directory = check_directory($words[1]);
+	check_git_repository($directory);
 	my $user_acl = getacl($user_id, $directory);
 	my $user_acf = parseacl($user_acl);
 	eval {
@@ -372,6 +373,8 @@ elsif ($words[0] eq 'git-annex-shell') {
 		die "usage: $words[0] <command> <directory> ...\n";
 	}
 	my $directory = check_directory($words[2], expandhome => 1);
+	check_git_repository($directory);
+	check_git_annex_repository($directory);
 	my $user_acl = getacl($user_id, $directory);
 	my $user_acf = parseacl($user_acl);
 	eval {
@@ -442,6 +445,33 @@ sub check_directory
 	}
 	# XXX: this implies that server must run in a UTF-8 locale.
 	encode("UTF-8", join '/', @dir);
+}
+
+sub check_git_repository
+{
+	my $dir = shift;
+	unless (
+		-e File::Spec->catfile($dir, 'HEAD') &&
+		-e File::Spec->catfile($dir, 'config') &&
+		-e File::Spec->catfile($dir, 'objects')
+	) {
+		$@ = "error: not a git repository: " . stringify($dir);
+		LOG "from $peer_info: $@";
+		die "$@\n";
+	}
+}
+
+sub check_git_annex_repository
+{
+	my $dir = shift;
+	unless (
+		-e File::Spec->catfile($dir, 'annex', 'index') &&
+		-e File::Spec->catfile($dir, 'annex', 'objects)
+	) {
+		$@ = "error: not a git-annex repository: " . stringify($dir);
+		LOG "from $peer_info: $@";
+		die "$@\n";
+	}
 }
 
 sub getacl {
