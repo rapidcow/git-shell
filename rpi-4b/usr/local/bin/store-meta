@@ -6,7 +6,6 @@ use warnings;
 
 use Carp ();
 use Data::Dumper ();
-use File::Basename;
 use Errno qw(:POSIX);
 use POSIX ();
 use File::Spec;
@@ -39,6 +38,8 @@ GetOptions(
 	'm=s@' => \my @mesg,
 	'h|help' => \my $help,
 	'n|nono' => \my $nono,
+	's|short' => \my $nosum,
+	'p|parent=s' => \my $from,
 	'grep-tree=s' => \my $tfcode,
 	'grep-blob=s' => \my $bfcode,
 ) or usage(1);
@@ -89,11 +90,13 @@ chomp @mesg;
 my $me = IPC::Unix->new(
 	exe => 'git',
 	env => {
-		GIT_DIR => $repo,
-		GIT_AUTHOR_NAME => basename($0),
+		  GIT_DIR => $repo,
+		( GIT_AUTHOR_NAME => 'utils/store-meta' )
+		  x! (exists $ENV{'GIT_AUTHOR_NAME'}),
 	},
 );
 my $to = $target || 'refs/info/self';
+$from ||= $to;
 
 HOOK:
 foreach my $try_me (qw( sm-hooks hooks )) {
@@ -111,7 +114,7 @@ foreach my $try_me (qw( sm-hooks hooks )) {
 
 my $parent = do {
 	my $chld = $me->pipe(
-		qw(rev-parse --quiet --verify) => $to,
+		qw(rev-parse --quiet --verify) => $from,
 		{ no => [qw(STDIN)] }
 	);
 	my $head = readline $chld->{'stdout'};
@@ -125,10 +128,13 @@ my $parent = do {
 
 my $gitaid = pipehead($me => qw(var GIT_AUTHOR_IDENT));
 my @bigtree = hashent($me, '', $top);
-sortent([\@bigtree]);
-my @buf = forment($me, [\@bigtree]);
-print STDERR for @buf;
 my (undef, undef, undef, $hash) = @bigtree;
+my @buf;
+unless ($nosum) {
+	sortent([\@bigtree]);
+	@buf = forment($me, [\@bigtree]);
+	print STDERR for @buf;
+}
 my $gitcid = pipehead($me => qw(var GIT_COMMITTER_IDENT));
 my $commit = mkobj($me, 'commit', sub {
 	my $in = shift;
@@ -136,9 +142,14 @@ my $commit = mkobj($me, 'commit', sub {
 	print $in "parent $parent\n" if $parent;
 	print $in "author $gitaid\n";
 	print $in "committer $gitcid\n";
-	print $in "\n";
-	print $in "$_\n\n" for @mesg;
-	print $in $_ for @buf;
+	if (@buf) {
+		print $in "\n";
+		print $in "$_\n\n" for @mesg;
+		print $in $_ for @buf;
+	}
+	else {
+		print $in "\n$_\n" for @mesg;
+	}
 	close $in;
 });
 $me->run(qw( update-ref ), $to, $commit)->ok unless $nono;
