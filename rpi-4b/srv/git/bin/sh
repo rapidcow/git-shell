@@ -418,6 +418,8 @@ sub check_directory
 		die "error: absolute path\n";
 	}
 	my @raw = split '/', $dir;
+	use Data::Dumper;
+	print STDERR Dumper { dir => $dir, raw => \@raw };
 	my @dir = ();
 	foreach my $seg (@raw) {
 		unless (length $seg) { next; }
@@ -440,8 +442,6 @@ sub check_directory
 		}
 		push @dir, $useg;
 	}
-	use Data::Dumper;
-	print STDERR Dumper \@dir;
 	# XXX: this implies that server must run in a UTF-8 locale.
 	encode("UTF-8", join '/', @dir);
 }
