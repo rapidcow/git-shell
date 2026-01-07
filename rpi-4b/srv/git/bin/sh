@@ -112,14 +112,15 @@ my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
 	if (@nextion < 4 || grep { !$_ } @nextion) {
 		LOG "error parsing SSH_CONNECTION: some ",
 		"untrue values in: ", stringify(\@nextion);
+		DIE_DIE_DIE;
 	}
 	@nextion;
 };
+# If addr is IPv6....
+foreach my $ref (\$peer_addr, \$host_addr) {
+	$$_ =~ /:/ and $$_ = "[$$_]";
+}
 $peer_info = "$peer_addr:$peer_port => $host_addr:$host_port";
-$ENV{'REMOTE_ADDR'} = $peer_addr;
-$ENV{'REMOTE_PORT'} = $peer_port;
-$ENV{'SERVER_ADDR'} = $host_addr;
-$ENV{'SERVER_PORT'} = $host_port;
 
 my @user_auth = do {
 	my $user_auth = $ENV{'SSH_USER_AUTH'};
@@ -274,7 +275,7 @@ Hello $REMOTE_USER. You've successfully authenticated,
 but I do not provide interactive shell access. Please
 pass one of the following sanctioned commands instead:
 
-@{[@other_ok, map { "git-$_" } @git_ok]}
+@{[ @other_ok, map { "git-$_" =~ s/-(version)/$1/gr } @git_ok ]}
 EOM
 }
 
@@ -318,7 +319,7 @@ if ($words[0] eq 'git') {
 		splice @words, 0, 2 => ("git-$words[1]");
 	}
 	else {
-		LOG "from $peer_info: REJ (bad git word @{[$words[1]]})";
+		LOG "from $peer_info: REJ (bad git word $words[1])";
 		die "error: I do not allow this git subcommand.\n";
 	}
 }
@@ -390,7 +391,7 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
 		die $@;
 	};
-	$ENV{'REMOTE_USER_ACL'} = $user_acl;
+	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
 	exec_please(@words);
 }
 elsif ($words[0] eq 'git-annex-shell') {
@@ -419,7 +420,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	};
 	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
 	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
-	$ENV{'REMOTE_USER_ACL'} = $user_acl;
+	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
 	exec_please(@words);
 }
 else {
