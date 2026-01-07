@@ -49,10 +49,11 @@ my $peer_info = '???';
 
 sub exec_please
 {
-	if (!@_) {
-		LOG "BUG: exec called with no arguments\n";
+	if (!@_ < 2) {
+		LOG "BUG: exec_please called with 0 or 1 argument\n";
 		DIE_DIE_DIE;
 	}
+	my $exe = shift;
 	defined (my $pid = fork) and
 	pipe my ($stat_reader, $stat_writer)
 		or goto ERRNO_DIE;
@@ -86,7 +87,7 @@ sub exec_please
 			fcntl($stat_writer, F_SETFD, $flags | FD_CLOEXEC)
 				or die "fcntl SETFD failed: $!\n";
 			LOG "exec @{[stringify(\@_)]}";
-			exec { $_[0] } @_ or die "exec error: $!\n";
+			exec { $exe } @_ or die "exec error: $!\n";
 		};
 		print {$stat_writer} $@;
 		close $stat_writer;
@@ -252,6 +253,7 @@ unless ($user_id) {
 
 $ENV{'REMOTE_USER'} = $user_id;
 $ENV{'REMOTE_NAME'} = $user_name;
+$ENV{'REMOTE_IDENT'} = $user_fullname;
 $peer_info .= " $user_fullname (publickey $user_have)";
 
 my @other_ok = grep { $_ ne 'no-interactive-login' } do {
@@ -271,7 +273,7 @@ if (!@words) {
 	LOG "from $peer_info: exec (none)";
 	$" = "\n";
 	die <<EOM;
-Hello $REMOTE_USER. You've successfully authenticated,
+Hello $user_fullname. You've successfully authenticated,
 but I do not provide interactive shell access. Please
 pass one of the following sanctioned commands instead:
 
@@ -313,7 +315,7 @@ if ($words[0] eq 'git') {
 				die "usage: git version [--[no]-build-options]\n";
 			}
 		}
-		exec_please(@argv);
+		exec_please($argv[0], @argv);
 	}
 	elsif (grep {$words[1] eq $_} @git_ok) {
 		splice @words, 0, 2 => ("git-$words[1]");
@@ -352,12 +354,17 @@ if ($words[0] eq 'git-annex') {
 				die "usage: git version [--[no]-build-options]\n";
 			}
 		}
-		exec_please(@argv);
+		exec_please($argv[0], @argv);
 	}
 }
 elsif (grep { $_ eq $words[0] } @other_ok) {
-	my $exe = File::Spec->catfile('git-shell-commands', shift @words);
-	exec_please($exe, @words);
+	my $prog = shift @words;
+	my $exe = File::Spec->catfile('git-shell-commands', $prog);
+	# Shhh... we need to fool these guys into thinking
+	# that we called them with a bare name.  don't tell
+	# them they're not really in PATH or some virtual
+	# /usr/bin...
+	exec_please($exe, $prog, @words);
 }
 
 unless (grep { "git-$_" eq $words[0] } @git_ok) {
@@ -392,7 +399,7 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 		die $@;
 	};
 	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
-	exec_please(@words);
+	exec_please($words[0], @words);
 }
 elsif ($words[0] eq 'git-annex-shell') {
 	# We ought to be less restrictive with git-annex-shell, since
@@ -421,7 +428,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
 	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
 	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
-	exec_please(@words);
+	exec_please($words[0], @words);
 }
 else {
 	LOG "from $peer_info: BUG (how did command $word[0] make it here?)";
