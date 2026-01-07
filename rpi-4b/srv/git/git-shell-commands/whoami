@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /srv/git/git-shell-commands/id -n

@@ -12,7 +12,6 @@
 int main(int argc, char *argv[])
 {
 	char *user;
-	size_t len;
 
 	int flags = HAZ_MAIL;
 	/* -n = name */
@@ -51,7 +50,7 @@ int main(int argc, char *argv[])
 
 	char *envname;
 	if (flags & HAZ_NAME && flags & HAZ_MAIL) {
-		envname = "REMOTE_USERNAME"
+		envname = "REMOTE_USERNAME";
 	}
 	else if (flags & HAZ_NAME) {
 		envname = "REMOTE_NAME";
@@ -65,7 +64,7 @@ int main(int argc, char *argv[])
 		exit(EXIT_FAILURE);
 	}
 
-	# string returned by getenv() may not be write-able!
+	/* string returned by getenv() may not be write-able! */
 	printf("%s\n", user);
 	exit(EXIT_SUCCESS);
 }

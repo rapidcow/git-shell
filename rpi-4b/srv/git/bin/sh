@@ -49,7 +49,7 @@ my $peer_info = '???';
 
 sub exec_please
 {
-	if (!@_ < 2) {
+	if (@_ < 2) {
 		LOG "BUG: exec_please called with 0 or 1 argument\n";
 		DIE_DIE_DIE;
 	}
