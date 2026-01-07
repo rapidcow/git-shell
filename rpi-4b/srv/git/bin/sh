@@ -420,6 +420,7 @@ sub check_directory
 	my @raw = split '/', $dir;
 	my @dir = ();
 	foreach my $seg (@raw) {
+		unless (length $seg) { next; }
 		if ($seg eq '.') { next; }
 		if ($seg eq '..') {
 			unless (@dir) {
@@ -429,7 +430,7 @@ sub check_directory
 			pop @dir; next;
 		}
 		my $useg;
-		unless (eval { $useg = decode("UTF-8", $dir) }) {
+		unless (eval { $useg = decode("UTF-8", $dir); 1 }) {
 			LOG "from $peer_info: path is not UTF-8\n";
 			die "error: directory has malformed UTF-8\n";
 		}
@@ -439,6 +440,8 @@ sub check_directory
 		}
 		push @dir, $useg;
 	}
+	use Data::Dumper;
+	print STDERR Dumper \@dir;
 	# XXX: this implies that server must run in a UTF-8 locale.
 	encode("UTF-8", join '/', @dir);
 }
