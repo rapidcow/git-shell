@@ -15,7 +15,7 @@ use File::Spec;
 use constant R_OK => 1;   # git-upload-pack
 use constant W_OK => 2;   # git-receive-pack    (clobber not ok)
 use constant X_OK => 4;   # git-upload-archive
-use constant A_OK => 8;   # annex upload ok
+use constant A_OK => 8;   # append ONLY (subset of W_OK)
 use constant S_OK => 16;  # clobber ok
 
 sub LOG
@@ -144,6 +144,8 @@ How did you make it here without publickey authentication?
 WOW
 
 my $user_id;
+my $user_name;
+my $user_fullname;
 eval {
 	# Parse $HOME/.ssh/authorized_keys per sshd(8)
 	open my $keys, '<', '.ssh/authorized_keys';
@@ -189,7 +191,7 @@ KEY:
 #EOM
 			}
 		}
-		my ($type, $key, $comment) = /\G(\S+)\s*/gc;
+		my ($type, $key, $comment) = /\G(\S+)\s+(\S+)\s+(.*)/;
 		if (!$type || !$key) {
 			LOG "[$peer_info] error parse line $.: "
 			, "missing everything: "
@@ -205,7 +207,28 @@ KEY:
 		}
 		if ($user_have eq "$type $key") {
 #			LOG "[$peer_info] You are $comment!\n";
-			$user_id = $comment;
+			if ($comment =~ /^(.+?)\s*<(.+?)>/) {
+				($user_name, $user_id) = ($1, $2);
+			} else {
+				$user_id = $comment;
+			}
+			# Perhaps somebody wants to name themselves "0"?
+			# But nobody is naming themselves '', because git
+			# wouldn't allow it so i can't either :(
+			unless (defined $user_name && length $user_name) {
+				($user_name) = ($user_id =~ /^[^@]+/);
+				$user_fullname = $user_id;
+			}
+			else {
+				$user_fullname = "$user_name <$user_id>";
+			}
+			unless (defined $user_name && length $user_name &&
+				defined $user_id && length $user_id)
+			{
+				LOG "[$peer_info] BUG parse line $.: ",
+				stringify([ name => $user_name, email => $user_id ]);
+				next KEY;
+			}
 			last KEY;
 		}
 	}
@@ -221,7 +244,7 @@ unless ($user_id) {
 }
 
 $ENV{'REMOTE_USER'} = $user_id;
-$peer_info .= " $user_id (publickey $user_have)";
+$peer_info .= " $user_fullname (publickey $user_have)";
 
 my @other_ok = grep { $_ ne 'no-interactive-login' } do {
 	my @ok;
@@ -361,6 +384,7 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
 		die $@;
 	};
+	$ENV{'REMOTE_USER_ACL'} = $user_acl;
 	exec_please(@words);
 }
 elsif ($words[0] eq 'git-annex-shell') {
@@ -389,6 +413,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	};
 	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
 	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
+	$ENV{'REMOTE_USER_ACL'} = $user_acl;
 	exec_please(@words);
 }
 else {
