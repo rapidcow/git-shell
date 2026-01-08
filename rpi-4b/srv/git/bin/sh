@@ -373,6 +373,7 @@ elsif (grep { $_ eq $words[0] } @other_ok) {
 }
 
 unless (grep { "git-$_" eq $words[0] } @git_ok) {
+	LOG "from $peer_info: ", stringify($words[0]), "is BAD";
 	die "invalid command: $words[0]\n";
 }
 if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-archive)) {
