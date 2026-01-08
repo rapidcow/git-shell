@@ -165,7 +165,7 @@ sub delta (\@)
 			}
 			else {
 				$diffs = xpipe(qw(git diff --shortstat), "$oldt..$newt");
-				$diffs =~ s/^\s+|\s+$// if $diffs;
+				$diffs =~ s/^\s+|\s+$//g if $diffs;
 				# Trees do not have a canonical representation; git is not
 				# known to create empty trees in intermediary levels, but
 				# other times we certainly can.  git-diff(1) treats them
