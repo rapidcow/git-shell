@@ -118,7 +118,7 @@ my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
 	@nextion;
 };
 # If addr is IPv6....
-foreach my $ref (\$peer_addr, \$host_addr) {
+foreach (\$peer_addr, \$host_addr) {
 	$$_ =~ /:/ and $$_ = "[$$_]";
 }
 $peer_info = "$peer_addr:$peer_port => $host_addr:$host_port";
