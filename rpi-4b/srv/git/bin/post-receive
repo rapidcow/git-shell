@@ -43,7 +43,7 @@ GetOptions(
 	'ref=s' => \my $ref,
 ) or die "usage: $0 [--bin PATH] [--ref NAME]\n";
 my $Bin = $bin || 'store-meta';
-my $ref ||= 'refs/info/self';
+my $Ref = $ref || 'refs/info/self';
 
 defined $ENV{GIT_DIR} or die "define GIT_DIR\n";
 chdir $ENV{GIT_DIR} or die "chdir GIT_DIR: $!\n";
@@ -105,7 +105,7 @@ push @message, join "\n", (
 
 exec $Bin, '-s', map (( -m => $_ ), @message),
 	@trailer ? ( -m => join ("\n", @trailer) ) : (),
-	'.' => $ref;
+	'.' => $Ref;
 die "exec error: $!\n";
 
 sub delta (\@)
