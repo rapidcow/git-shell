@@ -75,6 +75,11 @@ foreach (<STDIN>) {
 	# show our work to git client
 	chomp;
 	my ($oval, $nval, $ref) = split / /;
+	if ($ref =~ m!^refs/info/!) {
+		# store-meta won't index it; we probably
+		# shouldn't report its status change, either
+		next;
+	}
 	my $sign = ($oval !~ /[^0]/) - ($nval !~ /[^0]/);
 
 	if ($sign == 1) {
@@ -87,6 +92,10 @@ foreach (<STDIN>) {
 		push @delete, [$ref, $oval, $nval];
 	}
 }
+
+# If the only refs updated were meta-refs, just keep
+# them the way they are so I can sleep soundly :)
+exit unless @create || @update || @delete;
 
 foreach (\@create, \@update, \@delete) {
 	@$_ = sort { $a->[0] cmp $b->[0] } @$_;
