@@ -51,7 +51,7 @@ export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
 git rev-parse -q --verify "$STORE_META_REF" &&
 GIT_AUTHOR_NAME="$REMOTE_NAME" \
 GIT_AUTHOR_EMAIL="$REMOTE_USER" \
-store-meta -q -m "$(
+store-meta -q -s -m "$(
 	echo "git shell: $(basename "$0")"
 	echo
 	echo "I was invoked with the following arguments:"
