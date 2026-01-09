@@ -35,6 +35,11 @@ Gish_SetAcl ()
 	fi
 }
 
+# duppin hell
+# https://unix.stackexchange.com/a/67658/671901
+{
+	{
+		{
 (
 	set -e
 	exec 3>"$TMP"
@@ -46,9 +51,11 @@ Gish_SetAcl ()
 		Gish_SetAcl "$1" "$2"
 		shift 2
 	done
-	exec 3>&-
 )
-stat=$?
+			echo "[exit code $?]" >>"$TMP"
+		} 3>&- | tee -a "$TMP" >&3 3>&-
+	} 2>&1 | tee -a "$TMP" 3>&-
+} 3>&1
 
 export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
 git rev-parse -q --verify "$STORE_META_REF" >/dev/null &&
@@ -64,7 +71,6 @@ store-meta -q -s -m "$(
 	echo "with output:"
 	echo
 	cat "$TMP"
-	echo "[exit code $stat]"
 	echo
 	echo "Submitted-by: $REMOTE_IDENT"
 	echo "From: $SSH_CONNECTION_FROM"
