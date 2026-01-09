@@ -385,6 +385,7 @@ elsif (grep { $_ eq $words[0] } @other_ok) {
 		       		" (S_OK)\n";
 		}
 		$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
+		$ENV{'STORE_META_REF'} = 'refs/info/rpi-self';
 	}
 	my $prog = shift @words;
 	my $exe = File::Spec->catfile('git-shell-commands', $prog);
