@@ -4,4 +4,4 @@ if [ "$1" = -b ]; then opt="$1 $2"; shift 2; fi
 set -e -x
 git init --bare $opt --template=$HOME/template "$1"
 [ -n "$GIT_AUTHOR_NAME" ] || { echo "Don't know who you are so I won't set-up a meta-ref." >&2; exit; }
-store-meta -m 'init RPi meta-ref' "$1" . refs/info/rpi-self
+store-meta -m 'init RPi meta-ref' "$1" refs/info/rpi-self
