@@ -37,8 +37,9 @@ Gish_DelAcl ()
 
 (
 	set -e
-	exec 1>"$TMP"
-	exec 2>&1
+	exec 1>&3
+	exec 2>&3
+	exec 3>"$TMP"
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
 	while [ $# -ge 0 ]; do
