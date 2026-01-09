@@ -35,15 +35,16 @@ Gish_DelAcl ()
 
 (
 	set -e
+	exec 3>"$TMP"
 	exec 1>&3
 	exec 2>&3
-	exec 3>"$TMP"
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
 	while [ $# -gt 0 ]; do
 		Gish_DelAcl "$1"
 		shift
 	done
+	exec 3>&-
 )
 stat=$?
 
