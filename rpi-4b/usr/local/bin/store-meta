@@ -187,7 +187,7 @@ sub match_ign
 	# Try absolute (anchored) paths first
 	my $slash = "/" x $isd;
 	$cmp = $ign{1}->{$path . $slash};
-	print STDERR "MATCH 1 $path$slash = @{[$cmp || 0]}\n";
+	#print STDERR "MATCH 1 $path$slash = @{[$cmp || 0]}\n";
 	if (!$cmp) {
 		my @path = split '/', $path;
 		# On the first iteration, the whole $path is
@@ -200,7 +200,7 @@ sub match_ign
 		} continue {
 			shift @path;
 		}
-		print STDERR "MATCH 0 $path$slash = @{[$cmp || 0]}\n";
+		#print STDERR "MATCH 0 $path$slash = @{[$cmp || 0]}\n";
 	}
 	$cmp ||= 0;  # for undef warnings...
 	$invert ? $cmp < 0 : $cmp > 0;
