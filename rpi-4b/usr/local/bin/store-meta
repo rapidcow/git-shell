@@ -111,6 +111,7 @@ foreach my $try_me (qw( sm-hooks hooks )) {
 		IPC::Unix->new(
 			exe => File::Spec->catfile($try_me, 'pre-update'),
 			cwd => $me->{'env'}->{'GIT_DIR'},
+			env => { GIT_DIR => undef },
 		)->run->ok;
 		last HOOK;
 	}
@@ -246,6 +247,7 @@ foreach my $try_me (qw( sm-hooks hooks )) {
 		IPC::Unix->new(
 			exe => File::Spec->catfile($try_me, 'post-update'),
 			cwd => $me->{'env'}->{'GIT_DIR'},
+			env => { GIT_DIR => undef },
 		)->run->ok;
 		last HOOK;
 	}
