@@ -86,7 +86,7 @@ sub init
 	if (defined (my $env = $chld->{'env'})) {
 		foreach (keys %$env) {
 			my $value = $env->{$_};
-			if (defined) {
+			if (defined $value) {
 				$ENV{$_} = $value;
 			} else {
 				delete $ENV{$_};
