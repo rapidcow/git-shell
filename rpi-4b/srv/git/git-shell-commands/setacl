@@ -12,12 +12,12 @@ die () {
 [ $# -ge 2 ] || die "too few arguments"
 GIT_DIR=$1
 export GIT_DIR
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$@"
 
 if [ $# -eq 2 ]; then
 	set -- "$1" "$REMOTE_USER" "$2"
 fi
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$@"
 [ $(($# % 2)) -eq 1 ] || die "expected pairs"
 
 TMP="$(mktemp)" || die "mktemp error"
@@ -27,6 +27,8 @@ Gish_SetAcl ()
 {
 	user="$1"
 	perm="$2"
+	# WHY DON'T YOU HAVE AWK'S -v PERLLLL T_T
+	perl -MData::Dumper -e '$user=shift; $perm=shift; Dumper { user => $user, perm => $perm }' "$user" "$perm"
 	if [ "$user" != DEFAULT ]; then
 		git config set shell."$user".permission "$perm" &&
 		printf 'setacl ok (%s)\n' "$perm"
@@ -40,18 +42,18 @@ echo "PARENT SHELL $$"
 (
 	set -e
 	echo "CHILD SHELL $$"
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$@"
 	exec 1>"$TMP"
 	exec 2>&1
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
-	while [ $# -ge 0 ]; do
+	while [ $# -gt 0 ]; do
 		Gish_SetAcl "$2" "$3"
 		shift
 		shift
 	done
 )
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$@"
 stat=$?
 
 export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
