@@ -46,7 +46,7 @@ echo "PARENT SHELL $$"
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
 	while [ $# -ge 0 ]; do
-		Gish_SetAcl "$1" "$2"
+		Gish_SetAcl "$2" "$3"
 		shift
 		shift
 	done
