@@ -1,0 +1,26 @@
+#!/bin/sh
+
+die () {
+	printf '%s\n' "$*"
+	exit 64  # EX_USAGE
+}
+
+[ $# -ge 1 ] || die "too few arguments"
+[ $# -le 2 ] || die "too many arguments"
+
+GIT_DIR=$1
+shift
+
+export GIT_DIR
+
+Gish_GetAcl ()
+{
+	user="$1"
+	if [ "$user" != DEFAULT ]; then
+		git config shell."$user".permission &&
+		return
+	fi
+	GIT_DIR="$dir" git config shell.permission
+}
+
+Gish_GetAcl "${1:-$REMOTE_USER}"
