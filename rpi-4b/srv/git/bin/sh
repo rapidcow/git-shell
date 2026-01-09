@@ -379,7 +379,7 @@ elsif (grep { $_ eq $words[0] } @other_ok) {
 		my $user_acl = getacl($user_id, $directory);
 		my $user_acf = parseacl($useracl);
 		unless ($user_acf & S_OK) {
-			LOG "from $peer_info: not super";
+			LOG "from $peer_info: acl=$user_acl $words[0] not super";
 			die "error: $user_id is not authorized to run ",
 				$words[0], " in ", stringify($directory),
 		       		" (S_OK)\n";
