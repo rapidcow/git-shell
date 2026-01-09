@@ -31,7 +31,7 @@ Gish_SetAcl ()
 	else
 		git config set shell.permission "$perm" &&
 		# Need to use GNU coreutils for this
-		command printf 'setacl %q ok (%s)\n' "$user" "$perm"
+		env printf 'setacl %q ok (%s)\n' "$user" "$perm"
 	fi
 }
 
