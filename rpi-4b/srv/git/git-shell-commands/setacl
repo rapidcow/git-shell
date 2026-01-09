@@ -1,4 +1,8 @@
 #!/bin/sh
+# NOTE: need git version 2.46.0 or newer, because this
+# depends on git config subcommands being implemented
+# (specifically 'ps/config-subcommands', v2.46.0~169,
+# in <cover.1709724089.git.ps@pks.im>).
 
 die () {
 	printf '%s\n' "$*"
@@ -22,10 +26,10 @@ Gish_SetAcl ()
 	user="$1"
 	perm="$2"
 	if [ "$user" != DEFAULT ]; then
-		git config shell."$user".permission "$perm"
+		git config set shell."$user".permission "$perm" &&
 		printf 'setacl ok (%s)' "$user" "$perm"
 	else
-		git config shell.permission "$perm"
+		git config set shell.permission "$perm" &&
 		printf 'setacl %q ok (%s)' "$user" "$perm"
 	fi
 }
@@ -43,18 +47,20 @@ Gish_SetAcl ()
 )
 stat=$?
 
-GIT_AUTHOR_NAME="$REMOTE_NAME"
-GIT_AUTHOR_EMAIL="$REMOTE_USER"
-store-meta
-(
-	echo "git shell command: setacl"
+export GIT_AUTHOR_NAME="$REMOTE_NAME"
+export GIT_AUTHOR_EMAIL="$REMOTE_USER"
+store-meta -q -m "$(
+	echo "git shell: $(basename "$0")"
 	echo
-	echo "I am invoked with the following arguments:"
+	echo "I was invoked with the following arguments:"
 	echo
 	python3 -c 'import sys; import itertools; print(*itertools.starmap(lambda i, r: "  [%d] %r\n" % (i, r), enumerate(sys.argv[1:])), sep="", end="")' "$0" "$@"
-	echo
 	echo "with output:"
 	echo
 	cat "$TMP"
 	echo "[exit code $stat]"
-)
+	echo
+	echo "Submitted-by: $REMOTE_IDENT"
+	echo "From: $SSH_CONNECTION_FROM"
+	echo "Host: $SSH_CONNECTION_HOST"
+)" -- "$GIT_DIR"

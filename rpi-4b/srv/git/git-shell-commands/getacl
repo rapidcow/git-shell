@@ -1,4 +1,8 @@
 #!/bin/sh
+# NOTE: need git version 2.46.0 or newer, because this
+# depends on git config subcommands being implemented
+# (specifically 'ps/config-subcommands', v2.46.0~169,
+# in <cover.1709724089.git.ps@pks.im>).
 
 die () {
 	printf '%s\n' "$*"
@@ -17,7 +21,7 @@ Gish_GetAcl ()
 {
 	user="$1"
 	if [ "$user" != DEFAULT ]; then
-		git config shell."$user".permission &&
+		git config get shell."$user".permission &&
 		return
 	fi
 	GIT_DIR="$dir" git config shell.permission

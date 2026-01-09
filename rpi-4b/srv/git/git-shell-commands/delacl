@@ -1,0 +1,66 @@
+#!/bin/sh
+# NOTE: need git version 2.46.0 or newer, because this
+# depends on git config subcommands being implemented
+# (specifically 'ps/config-subcommands', v2.46.0~169,
+# in <cover.1709724089.git.ps@pks.im>).
+
+die () {
+	printf '%s\n' "$*"
+	exit 64  # EX_USAGE
+}
+
+[ $# -ge 2 ] || die "too few arguments"
+GIT_DIR=$1
+export GIT_DIR
+
+if [ $# -eq 1 ]; then
+	set -- "$1" "$REMOTE_USER" "$2"
+fi
+[ $(($# % 2)) -eq 0 ] || die "expected pairs"
+
+TMP="$(mktemp)" || die "mktemp error"
+trap 'rm "$TMP"' EXIT
+
+Gish_DelAcl ()
+{
+	user="$1"
+	perm="$2"
+	if [ "$user" != DEFAULT ]; then
+		git config unset shell."$user".permission "$perm" &&
+		printf 'delacl ok (%s)' "$user" "$perm"
+	else
+		git config unset shell.permission "$perm" &&
+		printf 'delacl %q ok (%s)' "$user" "$perm"
+	fi
+}
+
+(
+	set -e
+	exec 1>"$TMP"
+	exec 2>&1
+	# In case my math goes wrong, this can still save me somewhat...
+	while [ $# -ge 0 ]; do
+		Gish_DelAcl "$2" "$3"
+		shift
+		shift
+	done
+)
+stat=$?
+
+export GIT_AUTHOR_NAME="$REMOTE_NAME"
+export GIT_AUTHOR_EMAIL="$REMOTE_USER"
+store-meta -q -m "$(
+	echo "git shell: $(basename "$0")"
+	echo
+	echo "I was invoked with the following arguments:"
+	echo
+	python3 -c 'import sys; import itertools; print(*itertools.starmap(lambda i, r: "  [%d] %r\n" % (i, r), enumerate(sys.argv[1:])), sep="", end="")' "$0" "$@"
+	echo "with output:"
+	echo
+	cat "$TMP"
+	echo "[exit code $stat]"
+	echo
+	echo "Submitted-by: $REMOTE_IDENT"
+	echo "From: $SSH_CONNECTION_FROM"
+	echo "Host: $SSH_CONNECTION_HOST"
+)" -- "$GIT_DIR"

@@ -130,6 +130,8 @@ foreach (\$peer_addr, \$host_addr) {
 	$$_ =~ /:/ and $$_ = "[$$_]";
 }
 $peer_info = "$peer_addr:$peer_port => $host_addr:$host_port";
+$ENV{'SSH_CONNECTION_FROM'} = "$peer_addr:$peer_port";
+$ENV{'SSH_CONNECTION_HOST'} = "$host_addr:$host_port";
 
 my @user_auth = do {
 	my $user_auth = $ENV{'SSH_USER_AUTH'};
