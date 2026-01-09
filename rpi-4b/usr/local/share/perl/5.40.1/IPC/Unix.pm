@@ -84,7 +84,13 @@ sub init
 	}
 	delete $ENV{'TERM'};  # a dumb terminal
 	if (defined (my $env = $chld->{'env'})) {
-		$ENV{$_} = $env->{$_} foreach keys %$env;
+		foreach (keys %$env) {
+			if (defined) {
+				$ENV{$_} = $env->{$_}
+			} else {
+				delete $ENV{$_};
+			}
+		}
 	}
 }
 
