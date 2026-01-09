@@ -14,7 +14,7 @@ GIT_DIR=$1
 export GIT_DIR
 	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
 
-if [ $# -eq 1 ]; then
+if [ $# -eq 2 ]; then
 	set -- "$0" "$1" "$REMOTE_USER" "$2"
 fi
 	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
