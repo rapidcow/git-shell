@@ -507,7 +507,7 @@ sub check_directory
 			LOG "from $peer_info: path is not UTF-8\n";
 			die "error: directory has malformed UTF-8\n";
 		}
-		if ($useg =~ /[\000-\019\07f]/) {
+		if ($useg =~ /[\000-\x19\x7f]/) {
 			LOG "from $peer_info: path has dirty controls\n";
 			die "error: ASCII controls found in directory\n";;
 		}
