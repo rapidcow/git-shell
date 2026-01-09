@@ -27,8 +27,6 @@ Gish_SetAcl ()
 {
 	user="$1"
 	perm="$2"
-	# WHY DON'T YOU HAVE AWK'S -v PERLLLL T_T
-	perl -MData::Dumper -e '$user=shift; $perm=shift; Dumper { user => $user, perm => $perm }' "$user" "$perm"
 	if [ "$user" != DEFAULT ]; then
 		git config set shell."$user".permission "$perm" &&
 		printf 'setacl ok (%s)\n' "$perm"
@@ -48,6 +46,7 @@ echo "PARENT SHELL $$"
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
 	while [ $# -gt 0 ]; do
+		perl -MData::Dumper -e '$user=shift; $perm=shift; Dumper { user => $user, perm => $perm }' "$2" "$3"
 		Gish_SetAcl "$2" "$3"
 		shift
 		shift
