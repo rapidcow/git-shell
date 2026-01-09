@@ -46,7 +46,7 @@ echo "PARENT SHELL $$"
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
 	while [ $# -gt 0 ]; do
-		perl -MData::Dumper -e '$user=shift; $perm=shift; Dumper { user => $user, perm => $perm }' "$2" "$3"
+		perl -MData::Dumper -e '$user=shift; $perm=shift; print Dumper { user => $user, perm => $perm }' "$2" "$3"
 		Gish_SetAcl "$2" "$3"
 		shift
 		shift
