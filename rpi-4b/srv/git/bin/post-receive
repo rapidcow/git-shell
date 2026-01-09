@@ -59,6 +59,7 @@ my (@message, @trailer);
 unless (exists $ENV{'SSH_CONNECTION_HOST'} && exists $ENV{'SSH_CONNECTION_FROM'}) {
 	push @message, "Receive pack via local transport";
 } else {
+	push @message, "Receive pack via ssh transport";
 	# Git shell should have set these, so just split...
 	@ENV{qw(GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL)} = @ENV{qw(REMOTE_NAME REMOTE_USER)};
 	push @trailer, "Submitted-by: $ENV{REMOTE_IDENT}" if $ENV{'REMOTE_IDENT'};
