@@ -5,6 +5,7 @@ use Data::Dumper ();
 use Config;
 
 use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
+use Fcntl qw(O_WRONLY O_CREAT O_APPEND);
 use POSIX ();
 use User::pwent;
 
@@ -29,7 +30,9 @@ sub LOG
 	my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
 	push @mesg, @_;
 	chomp @mesg;
-	open my $LOG, '>>', GIT_SHELL_LOG_FILE or die "log error: $!\n";
+	sysopen my $LOG, GIT_SHELL_LOG_FILE,
+		O_WRONLY | O_APPEND | O_CREAT,
+		0640 or die "log error: $!\n";
 	flock($LOG, LOCK_EX) or die "log error: $!\n";
 	print $LOG @mesg, "\n" or die "log error: $!\n";
 	flock($LOG, LOCK_UN) or die "log error: $!\n";
