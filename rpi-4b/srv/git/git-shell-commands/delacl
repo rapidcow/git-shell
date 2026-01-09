@@ -57,6 +57,7 @@ store-meta -q -s -m "$(
 	echo "I was invoked with the following arguments:"
 	echo
 	python3 -c 'import sys; import itertools; print(*itertools.starmap(lambda i, r: "  [%d] %r\n" % (i, r), enumerate(sys.argv[1:])), sep="", end="")' "$0" "$@"
+	echo
 	echo "with output:"
 	echo
 	cat "$TMP"

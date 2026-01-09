@@ -27,10 +27,10 @@ Gish_SetAcl ()
 	perm="$2"
 	if [ "$user" != DEFAULT ]; then
 		git config set shell."$user".permission "$perm" &&
-		printf 'setacl ok (%s)' "$user" "$perm"
+		printf 'setacl ok (%s)\n' "$perm"
 	else
 		git config set shell.permission "$perm" &&
-		printf 'setacl %q ok (%s)' "$user" "$perm"
+		printf 'setacl %q ok (%s)\n' "$user" "$perm"
 	fi
 }
 
@@ -38,9 +38,10 @@ Gish_SetAcl ()
 	set -e
 	exec 1>"$TMP"
 	exec 2>&1
+	shift
 	# In case my math goes wrong, this can still save me somewhat...
 	while [ $# -ge 0 ]; do
-		Gish_SetAcl "$2" "$3"
+		Gish_SetAcl "$1" "$2"
 		shift
 		shift
 	done
@@ -57,6 +58,7 @@ store-meta -q -s -m "$(
 	echo "I was invoked with the following arguments:"
 	echo
 	python3 -c 'import sys; import itertools; print(*itertools.starmap(lambda i, r: "  [%d] %r\n" % (i, r), enumerate(sys.argv[1:])), sep="", end="")' "$0" "$@"
+	echo
 	echo "with output:"
 	echo
 	cat "$TMP"
