@@ -18,7 +18,7 @@ if [ $# -eq 2 ]; then
 	set -- "$1" "$REMOTE_USER" "$2"
 fi
 	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
-[ $(($# % 2)) -eq 0 ] || die "expected pairs"
+[ $(($# % 2)) -eq 1 ] || die "expected pairs"
 
 TMP="$(mktemp)" || die "mktemp error"
 trap 'rm "$TMP"' EXIT
