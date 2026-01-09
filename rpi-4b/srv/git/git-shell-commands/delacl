@@ -13,7 +13,7 @@ die () {
 GIT_DIR=$1
 export GIT_DIR
 
-if [ $# -eq 0 ]; then
+if [ $# -eq 1 ]; then
 	set -- "$1" "$REMOTE_USER"
 fi
 
