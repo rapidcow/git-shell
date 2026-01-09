@@ -30,7 +30,8 @@ Gish_DelAcl ()
 		printf 'delacl ok (%s)' "$perm"
 	else
 		git config unset shell.permission "$perm" &&
-		printf 'delacl %q ok (%s)' "$user" "$perm"
+		# Need to use GNU coreutils for this
+		command printf 'delacl %q ok (%s)' "$user" "$perm"
 	fi
 }
 
