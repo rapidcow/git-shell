@@ -377,7 +377,7 @@ elsif (grep { $_ eq $words[0] } @other_ok) {
 		my $directory = check_directory($words[1]);
 		check_git_repository($directory);
 		my $user_acl = getacl($user_id, $directory);
-		my $user_acf = parseacl($useracl);
+		my $user_acf = parseacl($user_acl);
 		unless ($user_acf & S_OK) {
 			LOG "from $peer_info: acl=$user_acl $words[0] not super";
 			die "error: $user_id is not authorized to run ",
