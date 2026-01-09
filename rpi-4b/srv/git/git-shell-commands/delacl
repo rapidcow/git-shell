@@ -25,11 +25,11 @@ Gish_DelAcl ()
 	user="$1"
 	if [ "$user" != DEFAULT ]; then
 		git config unset shell."$user".permission &&
-		printf 'delacl ok'
+		# Need to use GNU coreutils for this
+		env printf 'delacl %q ok\n' "$user"
 	else
 		git config unset shell.permission &&
-		# Need to use GNU coreutils for this
-		env printf 'delacl %q ok' "$user"
+		printf 'delacl ok\n'
 	fi
 }
 

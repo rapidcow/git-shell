@@ -27,11 +27,11 @@ Gish_SetAcl ()
 	perm="$2"
 	if [ "$user" != DEFAULT ]; then
 		git config set shell."$user".permission "$perm" &&
-		printf 'setacl ok (%s)\n' "$perm"
-	else
-		git config set shell.permission "$perm" &&
 		# Need to use GNU coreutils for this
 		env printf 'setacl %q ok (%s)\n' "$user" "$perm"
+	else
+		git config set shell.permission "$perm" &&
+		printf 'setacl ok (%s)\n' "$perm"
 	fi
 }
 
