@@ -9,7 +9,7 @@ die () {
 	exit 64  # EX_USAGE
 }
 
-[ $# -ge 2 ] || die "too few arguments"
+[ $# -ge 1 ] || die "too few arguments"
 GIT_DIR=$1
 export GIT_DIR
 
