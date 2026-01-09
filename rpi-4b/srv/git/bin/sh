@@ -363,6 +363,24 @@ if ($words[0] eq 'git-annex') {
 	}
 }
 elsif (grep { $_ eq $words[0] } @other_ok) {
+	# These commands take <directory> as the first argument
+	if (grep { $_ eq $words[0] } qw(getacl setacl delacl)) {
+		unless (@words >= 2) {
+			LOG "from $peer_info: $words[0] takes at least one argument";
+			die "error: $words[0] takes at least one argument\n";
+		}
+		my $directory = check_directory($words[1]);
+		check_git_repository($directory);
+		my $user_acl = getacl($user_id, $directory);
+		my $user_acf = parseacl($useracl);
+		unless ($user_acf & S_OK) {
+			LOG "from $peer_info: not super";
+			die "error: $user_id is not authorized to run ",
+				$words[0], " in ", stringify($directory),
+		       		" (S_OK)\n";
+		}
+		$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
+	}
 	my $prog = shift @words;
 	my $exe = File::Spec->catfile('git-shell-commands', $prog);
 	# Shhh... we need to fool these guys into thinking

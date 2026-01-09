@@ -39,7 +39,11 @@ GetOptions(
 	'h|help' => \my $help,
 	'n|nono' => \my $nono,
 	's|short' => \my $nosum,
+	'q|quiet' => \my $quiet,
 	'p|parent=s' => \my $from,
+	# This must be a physical file, or /dev/null to ignore
+	# Relative paths are relative to $top, and '-' is STDIN
+	'exclude-from=s@' => \my @aliens,
 	'grep-tree=s' => \my $tfcode,
 	'grep-blob=s' => \my $bfcode,
 ) or usage(1);
@@ -95,7 +99,7 @@ my $me = IPC::Unix->new(
 		  x! (exists $ENV{'GIT_AUTHOR_NAME'}),
 	},
 );
-my $to = $target || 'refs/info/self';
+my $to = $target || $ENV{'STORE_META_REF'} || 'refs/info/self';
 $from ||= $to;
 
 HOOK:
@@ -126,6 +130,82 @@ my $parent = do {
 	$exit ? undef : $head;
 };
 
+# So far i don't want to expose the format of
+# ignore rules to custom hooks...
+my %ign = ( 0 => {}, 1 => {} );
+sub proc_ign
+{
+	chomp;
+	return if !length;
+	return if /^\s*#/;
+	my $igntype = s?^!?? ? -1 : 1;
+	my $anchor = 0 + s|^/||;
+	# Unlike git through, the lack of "/" means
+	# we just want to ignore a regular file...
+	my $dironly = 0 + s!/$!!;
+	my $path = join '/', grep { length } split '/';
+	my $ptr = \$ign{$anchor}->{$path . ("/" x $dironly)};
+	if ($$ptr && $$ptr > 0) {
+		$$ptr = 0 if $igntype < 0;
+	} elsif ($$ptr && $$ptr < 0) {
+		$$ptr = 0 if $igntype > 0;
+	} else {
+		$$ptr = $igntype;
+	}
+	1;
+}
+
+{
+	if (!@aliens) {
+		# same as if we were passed --exclude-from, except
+		# it is not an error to not find $top/info/exclude
+		my $try_path = File::Spec->catfile($top, 'info', 'exclude');
+		eval {
+			open my $fh, '<', $try_path or die;
+			proc_ign while <$fh>;
+			close $fh;
+		};
+	}
+	else {
+		foreach my $path (@aliens) {
+			next if $path eq '/dev/null';
+			my $real_path = $path;
+			unless (File::Spec->file_name_is_absolute($path)) {
+				$real_path = File::Spec->catfile($top, $path);
+			}
+			open my $fh, '<', $real_path or die "open $path: $!\n";
+			proc_ign while <$fh>;
+			close $fh;
+		}
+	}
+}
+
+sub match_ign
+{
+	my ($invert, $path, $isd) = @_;
+	my $cmp;
+	# Try absolute (anchored) paths first
+	my $slash = "/" x $isd;
+	$cmp = $ign{1}->{$path . $slash};
+	print STDERR "MATCH 1 $path$slash = @{[$cmp || 0]}\n";
+	if (!$cmp) {
+		my @path = split '/', $path;
+		# On the first iteration, the whole $path is
+		# re-constructed as a subpath.  Then each
+		# directory is removed top to bottom...
+		while (@path && !$cmp) {
+			my $subpath = join '/', @path;
+			#print STDERR "  TRY $subpath\n";
+			$cmp = $ign{0}->{$subpath . $slash};
+		} continue {
+			shift @path;
+		}
+		print STDERR "MATCH 0 $path$slash = @{[$cmp || 0]}\n";
+	}
+	$cmp ||= 0;  # for undef warnings...
+	$invert ? $cmp < 0 : $cmp > 0;
+}
+
 my $gitaid = pipehead($me => qw(var GIT_AUTHOR_IDENT));
 my @bigtree = hashent($me, '', $top);
 my (undef, undef, undef, $hash) = @bigtree;
@@ -133,7 +213,9 @@ my @buf;
 unless ($nosum) {
 	sortent([\@bigtree]);
 	@buf = forment($me, [\@bigtree]);
-	print STDERR for @buf;
+	unless ($quiet) {
+		print STDERR for @buf;
+	}
 }
 my $gitcid = pipehead($me => qw(var GIT_COMMITTER_IDENT));
 my $commit = mkobj($me, 'commit', sub {
@@ -153,7 +235,7 @@ my $commit = mkobj($me, 'commit', sub {
 	close $in;
 });
 $me->run(qw( update-ref ), $to, $commit)->ok unless $nono;
-print "update $commit $to\n";
+print "update $commit $to\n" unless $quiet;
 
 HOOK:
 foreach my $try_me (qw( sm-hooks hooks )) {
@@ -202,8 +284,17 @@ sub hashent
 			else {
 				# git fsck --strict would absolutely hate these names
 				next if grep $name eq $_, qw( . .. .git );
-				next if $uni_path eq 'objects' || $uni_path eq '';
-				next if $uni_path eq 'refs/info';
+				my $isd = -d _;
+				if ($uni_path eq 'objects') {
+					next unless match_ign(1, $uni_path, $isd);
+				}
+				elsif ($uni_path eq 'refs/info') {
+					next unless match_ign(1, $uni_path, $isd);
+				}
+				else {
+					# Everything else must be explicitly ignored
+					next if match_ign(0, $uni_path, $isd);
+				}
 			}
 			if (-d _) {
 				# Recursion!
