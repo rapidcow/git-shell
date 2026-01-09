@@ -65,8 +65,6 @@ store-meta -q -s -m "$(
 	echo
 	python3 -c 'import sys; import itertools; print(*itertools.starmap(lambda i, r: "[%d] %r\n" % (i, r), enumerate(sys.argv[1:])), sep="", end="")' "$0" "$@"
 	echo
-	echo "with output:"
-	echo
 	cat "$TMP"
 	echo
 	echo "Submitted-by: $REMOTE_IDENT"
