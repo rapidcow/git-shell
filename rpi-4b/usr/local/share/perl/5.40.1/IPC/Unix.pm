@@ -84,11 +84,11 @@ sub init
 	}
 	delete $ENV{'TERM'};  # a dumb terminal
 	if (defined (my $env = $chld->{'env'})) {
-		while (my ($key, $value) = each %$env) {
+		while (my ($name, $value) = each %$env) {
 			if (defined $value) {
-				$ENV{$key} = $value;
+				$ENV{$name} = $value;
 			} else {
-				delete $ENV{$key};
+				delete $ENV{$name};
 			}
 		}
 	}
