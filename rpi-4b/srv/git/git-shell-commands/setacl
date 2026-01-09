@@ -12,12 +12,12 @@ die () {
 [ $# -ge 2 ] || die "too few arguments"
 GIT_DIR=$1
 export GIT_DIR
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
 
 if [ $# -eq 1 ]; then
 	set -- "$0" "$1" "$REMOTE_USER" "$2"
 fi
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
 [ $(($# % 2)) -eq 0 ] || die "expected pairs"
 
 TMP="$(mktemp)" || die "mktemp error"
@@ -40,7 +40,7 @@ echo "PARENT SHELL $$"
 (
 	set -e
 	echo "CHILD SHELL $$"
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
 	exec 1>"$TMP"
 	exec 2>&1
 	shift
@@ -51,7 +51,7 @@ echo "PARENT SHELL $$"
 		shift
 	done
 )
-	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; Dumper @ARGV' "$0" "$@"
+	perl -MData::Dumper -e 'print q[ARGV now:]; $Data::Dumper::Varname = q[ARG]; print Dumper @ARGV' "$0" "$@"
 stat=$?
 
 export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
