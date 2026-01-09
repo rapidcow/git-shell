@@ -13,10 +13,9 @@ die () {
 GIT_DIR=$1
 export GIT_DIR
 
-if [ $# -eq 1 ]; then
-	set -- "$1" "$REMOTE_USER" "$2"
+if [ $# -eq 0 ]; then
+	set -- "$1" "$REMOTE_USER"
 fi
-[ $(($# % 2)) -eq 1 ] || die "expected pairs"
 
 TMP="$(mktemp)" || die "mktemp error"
 trap 'rm "$TMP"' EXIT
@@ -24,14 +23,13 @@ trap 'rm "$TMP"' EXIT
 Gish_DelAcl ()
 {
 	user="$1"
-	perm="$2"
 	if [ "$user" != DEFAULT ]; then
-		git config unset shell."$user".permission "$perm" &&
-		printf 'delacl ok (%s)' "$perm"
+		git config unset shell."$user".permission &&
+		printf 'delacl ok'
 	else
-		git config unset shell.permission "$perm" &&
+		git config unset shell.permission &&
 		# Need to use GNU coreutils for this
-		env printf 'delacl %q ok (%s)' "$user" "$perm"
+		env printf 'delacl %q ok' "$user"
 	fi
 }
 
@@ -42,9 +40,9 @@ Gish_DelAcl ()
 	exec 3>"$TMP"
 	shift
 	# In case my math goes wrong, this can still save me somewhat...
-	while [ $# -ge 0 ]; do
-		Gish_DelAcl "$1" "$2"
-		shift 2
+	while [ $# -gt 0 ]; do
+		Gish_DelAcl "$1"
+		shift
 	done
 )
 stat=$?
