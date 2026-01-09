@@ -34,8 +34,11 @@ Gish_SetAcl ()
 	fi
 }
 
+echo "PARENT SHELL $$"
 (
 	set -e
+	echo "CHILD SHELL $$"
+	perl -MData::Dumper -e '$Data::Dumper::Varname = q[ARG]; Dumper @ARGV' "$0" "$@"
 	exec 1>"$TMP"
 	exec 2>&1
 	shift
