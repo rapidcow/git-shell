@@ -299,14 +299,12 @@ def main():
         logger.debug('Direct exec %r', argv)
         exec_please(argv)
 
-    logger.debug('Indirect exec %r?', argv)
-
     with tempfile.TemporaryDirectory() as commondir:
         (start_tree, _) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
                 {'GIT_DIR': directory})
         start_time = datetime.datetime.now().astimezone()
-        logger.debug('start_tree=%r start_time=%s', start_tree, start_time)
+        logger.debug('start_tree=%r start_time=%r', start_tree, str(start_time))
 
         for want in ('packed-refs', 'refs', 'info', 'hooks'):
             wsrc = os.path.join(directory, want)
@@ -322,19 +320,25 @@ def main():
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
             result = commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
+            logger.debug('commit result = %r', result)
             if result:
                 run_post_receive(*result)
+                logger.debug('running post-receive')
+            logger.debug('goodbye cruel world...')
             sys.exit(signal)
 
         logger.debug('registering trap')
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(bad, TRAP)
 
-        logger.debug('controlled exec now: %r', argv)
-        status = ipc.Popen(argv, env={'GIT_COMMON_DIR': os.fspath(commondir)}).wait()
+        logger.debug('Indirect exec: %r COMMON_DIR=%r', argv, commondir)
+        status = ipc.Popen(argv, env={'GIT_COMMON_DIR': commondir}).wait()
+        logger.debug('child died with %d', status)
 
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
+        logger.debug('commit result = %r', result)
         if result:
+            logger.debug('running post-receive')
             run_post_receive(*result)
 
 
