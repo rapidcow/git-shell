@@ -154,7 +154,7 @@ if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
 			"some untrue values in: ", stringify(\@pxntion);
 			DIE_DIE_DIE;
 		}
-		$peer_info .= join '', map { " => $_" } addr_port(@pxntion);
+		$peer_info = join('', map { "$_ => " } addr_port(@pxntion)) . $peer_info;
 		if (defined $delim) {
 			delete $ENV{'SSH_ORIGINAL_COMMAND'};
 		} else {
