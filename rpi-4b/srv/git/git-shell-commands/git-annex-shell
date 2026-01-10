@@ -266,7 +266,10 @@ if __name__ == '__main__':
     if command in {'configlist', 'inannex'}:
         just_exec(argv)
 
-    commondir = tempfile.TemporaryDirectory()
+    # Do I *have* to indent this Python??? XP
+    # well I *REFUSE* this time!!!
+    tmp_xxxx = tempfile.TemporaryDirectory()
+    commondir = tmp_xxxx.__enter__()
     try:
         (start_rev, status) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
@@ -299,4 +302,4 @@ if __name__ == '__main__':
         if result:
             run_post_receive(*result)
     finally:
-        commondir.cleanup()
+        tmp_xxxx.__exit__(*sys.exc_info())
