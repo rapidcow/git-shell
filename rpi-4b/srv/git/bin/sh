@@ -49,9 +49,13 @@ sub DIE_DIE_DIE
 
 sub addr_port
 {
-	my ($addr, $port) = @_;
-	$addr =~ /:/ and $addr = "[$addr]";
-	"$addr:$port";
+	my @nice;
+	while (@_) {
+		my ($addr, $port) = splice @_, 0, 2;
+		$addr =~ /:/ and $addr = "[$addr]";
+		"$addr:$port";
+	}
+	wantarray ? @nice[0] : @nice;
 }
 
 BEGIN {
@@ -141,7 +145,7 @@ $peer_info = "$ENV{SSH_CONNECTION_FROM} => $ENV{SSH_CONNECTION_HOST}";
 
 if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
 	my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
-	if ($command =~ s/^'SSH_CONNECTION='([^']+)'( |$)//) {
+	if ($command =~ s/^SSH_CONNECTION='([^']+)'( |$)//) {
 		my ($pxntion, $delim) = $1;
 		LOG "proxy override $ENV{SSH_CONNECTION} => $pxntion";
 		my @pxntion = split ' ', $pxntion, 5;
@@ -150,6 +154,7 @@ if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
 			"some untrue values in: ", stringify(\@pxntion);
 			DIE_DIE_DIE;
 		}
+		$peer_info . join '', map { " => $_" } addr_port(@pxntion);
 		if (defined $delim) {
 			delete $ENV{'SSH_CONNECTION'};
 		} else {
