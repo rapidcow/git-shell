@@ -267,7 +267,7 @@ if __name__ == '__main__':
         just_exec(argv)
 
     with tempfile.TemporaryDirectory() as commondir:
-        (start_rev, status) = callve_once(
+        (start_tree, _) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
                 {'GIT_DIR': directory})
         start_time = datetime.datetime.now().astimezone()
