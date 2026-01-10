@@ -319,7 +319,8 @@ def main():
 
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug('my commondir is looking good')
-            logger.debug(ipc.check_output(['tree', commondir]))
+            logger.debug('my CONFIG:')
+            logger.debug('%s', ipc.check_output(['cat', os.path.join(commondir, 'config')], text=True))
 
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
