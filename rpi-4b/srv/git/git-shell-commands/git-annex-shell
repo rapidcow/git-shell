@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: us-ascii -*-
 
+import itertools
+
 import os
 import signal
 
@@ -18,33 +20,75 @@ def chomp(string, *, eol='\n'):
 
 
 def commit(start_tree, start_time, commondir, directory, argv, info):
-    start_time_git_date = start_time.strftime('%s %z')
+    command = argv[1]
+    pretty_argv = ''.join(
+        itertools.starmap(
+            lambda i, n: f"[{i}] {n!r}\n",
+            enumerate(argv),
+        )
+    )
+    # Format it in the same way post-receive formats it
+    try:
+        trailer += "Submitted-by: {os.environ['REMOTE_IDENT']}\n"
+    except KeyError:
+        pass
+    try:
+        trailer += "From: {os.environ['SSH_CONNECTION_FROM']}\n"
+    except KeyError:
+        pass
+    try:
+        trailer += "Host: {os.environ['SSH_CONNECTION_HOST']}\n"
+    except KeyError:
+        pass
+
+    if trailer:
+        trailer = "\n" + trailer
 
     if 'status' in info:
         status = info['status']
         if status < 0:
             sig2name = signal.Signals(-status).name
+            subject = f"git-annex-shell {command}: child died ({sig2name})"
             epilogue = f"""\
 Child died with signal {-status} ({sig2name}).
 """
         else:
-            sig2name = signal.Signals(-status).name
+            subject = (
+                f"git-annex-shell {command}: child exited with code {status}"
+                if status else
+                f"git-annex-shell {command}: child complete!"
+            )
             epilogue = f"""\
 Child exited with code {status}.
 """
     elif 'signal' in info:
+        import traceback
+        signal = info['signal']
+        sig2name = signal.Signals(signal).name
+        stackframe = traceback.extract_stack(info['frame'])
+        stacktrace = ''.join(traceback.format_list(stackframe))
+        # stacktrace ends with a "\n"!
+        subject = f"git-annex-shell: died ({sig2name})"
         epilogue = f"""\
+I died with signal {signal} ({sig2name}).
 
+Call stack (most recent call last):
+{stacktrace}\
 """
 
-    (end_tree, _) = callve_once(
+    (my_tree, status) = callve_once(
             ['git', 'rev-parse', 'refs/heads/git-annex'],
             {'GIT_COMMON_DIR': commondir, 'GIT_DIR': directory})
+
+    if not (status == 0 and my_tree):
+        # Can't commit anything....
+        return
 
     commit_lock = os.path.join(directory, 'annex', 'commitlock')
     wait_begin = time.time()
     released = False
     timeout = 300
+    t = 1
     while True:
         if not os.path.exists(commit_lock):
             released = True
@@ -53,33 +97,102 @@ Child exited with code {status}.
             break
         if 'signal' not in info:
             print('(Waiting for log to be released...)\n', sys.stderr)
-        time.sleep(2)  # just like watch(1) and htop(1) do
+        time.sleep(t)
 
     if not released:
         pid = os.getpid()
         error_now = datetime.datetime.now(datetime.timezone.utc)
         error_ref = error_now \
             .strftime(f'refs/info/error/%Y%m%d-%H%M%S_%f-pid-{pid}')
+        # Get the current tree anyways -- might be good for error reporting?
+        (ref_tree, _) = callve_once(
+                ['git', 'rev-parse', 'refs/heads/git-annex'],
+                {'GIT_DIR': directory})
+        end_time = datetime.datetime.now().astimezone()
+        end_time_git_date = end_time.strftime('@%s %z')
         with pipeve(['git', 'hash-object', '-t', 'blob', '--stdin']) as chld:
             chld.stdin.write(f"""\
-Crash report at {error_now}
+Lock timeout last resort report: {error_now}
 
 Believe it or not, I cannot wait for the lock file
 {commit_lock!r} to be released.  So I will just dump
 the information I have in my temporary GIT_COMMON_DIR
 and hope that you can figure it out.
 
+My original commit subject was going to be:
+{subject}
 
-""")
-        sys.exit(0)
+The job began at: {start_time} ({start_time_git_date})
+The arguments were:
+{pretty_argv}
+git-annex was initially at: {start_tree}
+While I waited for the commit lock to be released,
+git-annex ended up at: {ref_tree}
+git-annex I wanted to commit was: {end_tree}
+
+It is now {end_time} {end_time_git_date}.
+
+Information about the child process:
+{epilogue}
+{trailer}\
+""".encode('utf-8'))
+            chld.stdin.flush()
+            blob_oid = chld.stdout.readline()
+        if blob_oid:
+            callve(['git', 'update-ref', error_ref, blob_oid], {'GIT_DIR': directory})
+        return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
 
     open(commit_lock, 'w').close()
 
-    (ref_tree, _) = callve_once(
-            ['git', 'rev-parse', 'refs/heads/git-annex'],
-            {'GIT_DIR': directory})
-
     try:
+        # Reminder: git-annex may be unborn at this time,
+        # and we should be prepared to handle it....
+        (ref_tree, _) = callve_once(
+                ['git', 'rev-parse', 'refs/heads/git-annex'],
+                {'GIT_DIR': directory})
+
+        if ref_tree and my_tree == ref_tree:
+            # Nothing needs to be done?
+            return (start_tree, ref_tree, 'no-op')
+
+        end_time = datetime.datetime.now().astimezone()
+
+        index_file = os.path.join(directory, 'annex', 'index')
+        (real_tree, wrte_status) = callve_once(
+                ['git', 'write-tree'],
+                {'GIT_INDEX_FILE': index_file, 'GIT_DIR': directory})
+
+        if real_tree:
+            tree_used = 'from the index'
+        else:
+            (real_tree, status) = callve_once(
+                    ['git', 'rev-parse', f"{my_tree}^{{tree}}"],
+                    {'GIT_DIR': directory})
+            assert real_tree and status == 0
+            tree_used = 'from my commit'
+
+        with pipeve(['git', 'commit-tree',
+                     # The first parent is only meaningful when git-annex
+                     # was already in somewhere; otherwise, our second parent
+                     # (which we attempt to "certify" here) might as well
+                     # just be the first (and only) parent.
+                     *['-p', ref_tree] * bool(ref_tree),
+                     *['-p', my_tree],
+                     '-F', '-', real_tree],
+                    {'GIT_DIR': directory}) as chld:
+            chld.stdin.write(f"""\
+{subject}
+
+For this commit, I read the tree {tree_used}.
+
+The following command was executed:
+{pretty_argv}\
+
+Transaction began at: {start_time}
+Transaction ended at: {end_time}
+
+{epilogue}
+""".encode('utf-8'))
     finally:
         if released:
             os.remove(commit_lock)
@@ -101,7 +214,6 @@ if __name__ == '__main__':
         (start_rev, status) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
                 {'GIT_DIR': directory})
-        start_tree = chomp(current)
         start_time = datetime.datetime.now().astimezone()
 
         for want in ('packed-refs', 'refs', 'info', 'hooks'):
