@@ -245,7 +245,8 @@ def run_post_receive(directory, old_oid, new_oid, status):
     # or maybe....
     recv_hook = os.path.join(directory, 'hooks', 'post-receive')
     if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
-        with ipc.Popen([recv_hook], stdin=ipc.PIPE, cwd=directory, env={
+        recv_path = os.path.join('hooks', 'post-receive')
+        with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env={
             'GIT_DIR': '.', 'UPDATE_STATUS': status,
         }) as chld:
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
@@ -351,6 +352,7 @@ if __name__ == '__main__':
     try:
         main()
     except:
+        import traceback
         logger.error("main program exited")
         logger.error(traceback.format_exc())
         raise
