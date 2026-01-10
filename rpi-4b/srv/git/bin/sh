@@ -156,9 +156,13 @@ foreach (@user_auth) {
 		last;
 	}
 }
-$user_have or die <<WOW;
+unless ($user_have) {
+	LOG "[$peer_info] publickey authentication not found:",
+	Data::Dumper->new([\@user_auth])->Terse(1)->Useqq(1)->Dump;
+	die <<WOW;
 How did you make it here without publickey authentication?
 WOW
+}
 $ENV{'REMOTE_AUTH_PUBLICKEY'} = $user_have;
 
 my $user_id;
