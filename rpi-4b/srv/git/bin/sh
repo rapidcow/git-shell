@@ -19,24 +19,42 @@ use constant X_OK => 4;   # git-upload-archive
 use constant A_OK => 8;   # append ONLY (subset of W_OK)
 use constant S_OK => 16;  # clobber ok
 
-# Hard-code it (at least for now) instead of read this dynamically
-# from the environment, in case somebody SendEnv's for malice...
+BEGIN {
+	my $user = getpwuid($<)->name;
 
-use constant GIT_SHELL_LOG_FILE => '/var/log/git/shell.log';
-
-sub LOG
-{
-	# In case we are blocked by flock
-	my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
-	push @mesg, @_;
-	chomp @mesg;
-	sysopen my $LOG, GIT_SHELL_LOG_FILE,
-		O_WRONLY | O_APPEND | O_CREAT,
-		0640 or die "log error: $!\n";
-	flock($LOG, LOCK_EX) or die "log error: $!\n";
-	print $LOG @mesg, "\n" or die "log error: $!\n";
-	flock($LOG, LOCK_UN) or die "log error: $!\n";
-	close $LOG or die "log error: $!\n";
+	if ($user eq 'git') {
+		*LOG = sub {
+			# In case we are blocked by flock
+			my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
+			push @mesg, @_;
+			chomp @mesg;
+			sysopen my $LOG, '/var/log/git/shell.git',
+				O_WRONLY | O_APPEND | O_CREAT,
+				0640 or die "log error: $!\n";
+			flock($LOG, LOCK_EX) or die "log error: $!\n";
+			print $LOG @mesg, "\n" or die "log error: $!\n";
+			flock($LOG, LOCK_UN) or die "log error: $!\n";
+			close $LOG or die "log error: $!\n";
+		};
+	}
+	elsif ($user eq 'anygit') {
+		*LOG = sub {
+			# In case we are blocked by flock
+			my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
+			push @mesg, @_;
+			chomp @mesg;
+			sysopen my $LOG, '/var/log/git/anon_shell.git',
+				O_WRONLY | O_APPEND | O_CREAT,
+				0640 or die "log error: $!\n";
+			flock($LOG, LOCK_EX) or die "log error: $!\n";
+			print $LOG @mesg, "\n" or die "log error: $!\n";
+			flock($LOG, LOCK_UN) or die "log error: $!\n";
+			close $LOG or die "log error: $!\n";
+		};
+	}
+	else {
+		die "User $user cannot run git-shell.\n";
+	}
 }
 
 sub stringify
