@@ -20,8 +20,9 @@ use constant A_OK => 8;   # append ONLY (subset of W_OK)
 use constant S_OK => 16;  # clobber ok
 
 sub LOG {
+	my (undef, $file, $line) = caller;
 	# In case we are blocked by flock
-	my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
+	my @mesg = "[@{[scalar gmtime time]} $file:$line pid=$$] ";
 	push @mesg, @_;
 	chomp @mesg;
 	sysopen my $LOG, '/var/log/git/shell.log',
