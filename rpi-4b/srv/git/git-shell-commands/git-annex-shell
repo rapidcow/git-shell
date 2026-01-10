@@ -266,7 +266,7 @@ if __name__ == '__main__':
 
     # These are read-only operations and thus do not warrant audit
     if command in {'configlist', 'inannex'}:
-        os.execv(argv)
+        os.execv(argv[0], argv)
 
     with tempfile.TemporaryDirectory() as commondir:
         (start_tree, _) = callve_once(
