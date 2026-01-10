@@ -317,9 +317,9 @@ def main():
             else:
                 shutil.copytree(wsrc, wdst)
         # For a Git repository to be complete...
-        with open(os.path.join(directory, 'HEAD'), 'wb') as fp:
-            fp.write(b"refs: refs/heads/master\n")
-        os.mkdir(os.path.join(directory, 'objects'))
+        with open(os.path.join(commondir, 'HEAD'), 'xb') as fp:
+            fp.write(b"ref: refs/heads/git-annex\n")
+        os.mkdir(os.path.join(commondir, 'objects'))
 
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
