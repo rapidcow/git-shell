@@ -266,7 +266,7 @@ if __name__ == '__main__':
     if command in {'configlist', 'inannex'}:
         just_exec(argv)
 
-    with TemporaryDirectory() as commondir:
+    with tempfile.TemporaryDirectory() as commondir:
         (start_rev, status) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
                 {'GIT_DIR': directory})
