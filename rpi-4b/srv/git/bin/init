@@ -1,7 +1,41 @@
 #!/bin/sh
-if [ "$1" = -b ]; then opt="$1 $2"; shift 2; fi
-[ $# -ge 1 ] || { echo usage: "init <directory>" >&2; exit 1; }
-set -e -x
-git init --bare $opt --template=$HOME/template "$1"
+opt=
+branch=master
+descr=UNNAMED
+while [ $# -ne 0 ]; do
+	case "$1" in
+	-b)
+		[ $# -ge 2 ] || { echo error: -b missing an argument >&2; exit 1; }
+		branch=$2
+		shift 2
+	;;
+	--descr)
+		[ $# -ge 2 ] || { echo error: --descr missing an argument >&2; exit 1; }
+		descr="NAMED-$2"
+		shift 2
+	;;
+	--)
+		break
+		shift
+	;;
+	*)
+		break
+	;;
+	esac
+done
+[ $# -ge 1 ] || { echo usage: "init [-b MASTER] [--descr TEXT] <directory>" >&2; exit 1; }
+[ -z "$GIT_AUTHOR_NAME" ] || [ "$descr" != UNNAMED ] || { cat <<\LECTURE >&2; exit 1; }
+error: You have not provided a --descr, yet it appears that I need
+to initialize the meta-ref.
+
+If you are absolutely certain you do not care to add a description,
+pass `--descr ""' and I will be on my way.
+
+Or unset GIT_AUTHOR_NAME to make sure a meta-ref won't be created.
+LECTURE
+descr="${descr#NAMED-}"
+if [ "$branch" != master ]; then opt="-b $branch"; fi
+( set -x; git init --bare $opt --template=$HOME/template "$1"; )
 [ -n "$GIT_AUTHOR_NAME" ] || { echo "Don't know who you are so I won't set-up a meta-ref." >&2; exit; }
-store-meta -m 'init RPi meta-ref' "$1" refs/info/rpi-self
+[ -n "$descr" ] && ( set -x; printf '%s\n' "$descr" | tee "$1"/description >/dev/null; )
+( set -x; store-meta -m 'init RPi meta-ref' "$1" refs/info/rpi-self; )

@@ -51,6 +51,8 @@ chdir $ENV{GIT_DIR} or die "chdir GIT_DIR: $!\n";
 my ($user_name, $user_mail) = user;
 @ENV{qw(GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL)} = ($user_name, $user_mail);
 @ENV{qw(GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL)} = ($user_name, $user_mail);
+# In the event this takes a long time to diff, hijack GIT_AUTHOR_DATE now
+chomp ($ENV{GIT_AUTHOR_DATE} = `date +'@%s %z'`);
 
 # the empty tree used to compare newborn and deceased branches
 my $EMPTY = hash tree => '';
