@@ -273,7 +273,8 @@ if __name__ == '__main__':
 
     # These are read-only operations and thus do not warrant audit
     if command in {'configlist', 'inannex'}:
-        print(argv, file=sys.stderr)
+        with open('/srv/git/annex/shell.log', 'a') as fp:
+            print(f'execv({argv})', file=fp)
         exec_please(argv)
 
     with tempfile.TemporaryDirectory() as commondir:
