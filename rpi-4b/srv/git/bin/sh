@@ -55,7 +55,7 @@ sub addr_port
 		$addr =~ /:/ and $addr = "[$addr]";
 		push @nice, "$addr:$port";
 	}
-	wantarray ? $nice[0] : @nice;
+	wantarray ? @nice : $nice[0];
 }
 
 BEGIN {
