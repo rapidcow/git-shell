@@ -92,10 +92,13 @@ Call stack (most recent call last):
             ['git', 'rev-parse', 'refs/heads/git-annex'],
             {'GIT_COMMON_DIR': commondir, 'GIT_DIR': directory})
 
+    logger.debug('new git-annex is at %r', my_tree)
+
     if not (status == 0 and my_tree):
         # Can't commit anything....
         return
 
+    logger.info('obtain a lock')
     commit_lock = os.path.join(directory, 'annex', 'commitlock')
     wait_begin = time.time()
     released = False
@@ -111,6 +114,7 @@ Call stack (most recent call last):
             print('(Waiting for log to be released...)\n', sys.stderr)
         time.sleep(t)
 
+    logger.info('obtained? %s', released)
     if not released:
         pid = os.getpid()
         error_now = datetime.datetime.now(datetime.timezone.utc)
@@ -155,6 +159,7 @@ Information about the child process:
         return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
 
     open(commit_lock, 'w').close()
+    logger.info('LOCK')
 
     try:
         # Reminder: git-annex may be unborn at this time,
@@ -163,7 +168,10 @@ Information about the child process:
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
                 {'GIT_DIR': directory})
 
+        logger.debug('Has it changed? %r => %r', start_tree, ref_tree)
+        logger.debug('start_tree=%r my_tree=%r ref_tree=%r', start_tree, my_tree, ref_tree)
         if ref_tree and my_tree == ref_tree:
+            logger.warning('???? No change???')
             # Nothing needs to be done?
             return (start_tree, ref_tree, 'no-op')
 
@@ -237,6 +245,7 @@ This transaction ended at: {end_time}
             return (ref_tree, ref_tree, 'failure')
     finally:
         if released:
+            logger.info('UNLOCK')
             os.remove(commit_lock)
 
 
@@ -251,6 +260,8 @@ def run_post_receive(directory, old_oid, new_oid, status):
         }) as chld:
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
             chld.stdin.close()
+            status = chld.wait()
+            logger.log('child exit code = %d', status)
 
 
 def pipeve(argv, envp):
