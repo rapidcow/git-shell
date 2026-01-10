@@ -293,7 +293,7 @@ if __name__ == '__main__':
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(bad, TRAP)
 
-        status = ipc.Popen(argv, env={'GIT_COMMON_DIR': commondir}).wait()
+        status = ipc.Popen(argv, env={'GIT_COMMON_DIR': os.fspath(commondir)}).wait()
 
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
         if result:
