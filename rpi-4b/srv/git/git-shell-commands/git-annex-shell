@@ -273,6 +273,7 @@ if __name__ == '__main__':
 
     # These are read-only operations and thus do not warrant audit
     if command in {'configlist', 'inannex'}:
+        print(argv, file=sys.stderr)
         exec_please(argv)
 
     with tempfile.TemporaryDirectory() as commondir:
