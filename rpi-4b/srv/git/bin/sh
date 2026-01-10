@@ -497,6 +497,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
 	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
 	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
+	@ENV{qw(GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL)} = ($user_name, $user_id);
 	my $prog = shift @words;
 	my $exe = File::Spec->catfile('git-shell-commands', $prog);
 	-f $exe && -x _ or $exe = $prog;
