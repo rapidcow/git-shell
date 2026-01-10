@@ -304,7 +304,10 @@ $ENV{'REMOTE_NAME'} = $user_name;
 $ENV{'REMOTE_IDENT'} = $user_fullname;
 
 
-my @other_ok = grep { $_ ne 'no-interactive-login' } do {
+my @other_ok = grep {
+	$_ ne 'no-interactive-login' &&
+	$_ ne 'git-annex-shell'
+} do {
 	my @ok;
 	my $dh;
 	opendir $dh, 'git-shell-commands' and
