@@ -247,7 +247,7 @@ def pipeve(argv, envp):
 
 def callve_once(argv, envp, *, encoding='utf-8', errors='strict'):
     text = dict(text=True, encoding=encoding, errors=errors)
-    with ipc.Popen(argv, *text, env=envp, stdout=ipc.PIPE) as chld:
+    with ipc.Popen(argv, **text, env=envp, stdout=ipc.PIPE) as chld:
         line = chld.stdout.readline().removesuffix("\n")
         chld.stdout.close()
         status = chld.wait()
