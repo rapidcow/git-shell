@@ -28,7 +28,7 @@ BEGIN {
 			my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
 			push @mesg, @_;
 			chomp @mesg;
-			sysopen my $LOG, '/var/log/git/shell.git',
+			sysopen my $LOG, '/var/log/git/shell.log',
 				O_WRONLY | O_APPEND | O_CREAT,
 				0640 or die "log error: $!\n";
 			flock($LOG, LOCK_EX) or die "log error: $!\n";
@@ -43,7 +43,7 @@ BEGIN {
 			my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
 			push @mesg, @_;
 			chomp @mesg;
-			sysopen my $LOG, '/var/log/git/anon_shell.git',
+			sysopen my $LOG, '/var/log/git/anon_shell.log',
 				O_WRONLY | O_APPEND | O_CREAT,
 				0640 or die "log error: $!\n";
 			flock($LOG, LOCK_EX) or die "log error: $!\n";
