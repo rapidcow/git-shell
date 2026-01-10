@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+# -*- coding: us-ascii -*-
+
+import os
+import signal
+
+import shutil
+import subprocess as ipc
+import sys
+import tempfile
+
+import datetime
+import time
+
+
+def chomp(string, *, eol='\n'):
+    return string.removesuffix(string, eol)
+
+
+def commit(start_tree, start_time, commondir, directory, argv, info):
+    start_time_git_date = start_time.strftime('%s %z')
+
+    if 'status' in info:
+        status = info['status']
+        if status < 0:
+            sig2name = signal.Signals(-status).name
+            epilogue = f"""\
+Child died with signal {-status} ({sig2name}).
+"""
+        else:
+            sig2name = signal.Signals(-status).name
+            epilogue = f"""\
+Child exited with code {status}.
+"""
+    elif 'signal' in info:
+        epilogue = f"""\
+
+"""
+
+    (end_tree, _) = callve_once(
+            ['git', 'rev-parse', 'refs/heads/git-annex'],
+            {'GIT_COMMON_DIR': commondir, 'GIT_DIR': directory})
+
+    commit_lock = os.path.join(directory, 'annex', 'commitlock')
+    wait_begin = time.time()
+    released = False
+    timeout = 300
+    while True:
+        if not os.path.exists(commit_lock):
+            released = True
+            break
+        if time.time() - wait_begin > timeout:
+            break
+        if 'signal' not in info:
+            print('(Waiting for log to be released...)\n', sys.stderr)
+        time.sleep(2)  # just like watch(1) and htop(1) do
+
+    if not released:
+        pid = os.getpid()
+        error_now = datetime.datetime.now(datetime.timezone.utc)
+        error_ref = error_now \
+            .strftime(f'refs/info/error/%Y%m%d-%H%M%S_%f-pid-{pid}')
+        with pipeve(['git', 'hash-object', '-t', 'blob', '--stdin']) as chld:
+            chld.stdin.write(f"""\
+Crash report at {error_now}
+
+Believe it or not, I cannot wait for the lock file
+{commit_lock!r} to be released.  So I will just dump
+the information I have in my temporary GIT_COMMON_DIR
+and hope that you can figure it out.
+
+
+""")
+        sys.exit(0)
+
+    open(commit_lock, 'w').close()
+
+    (ref_tree, _) = callve_once(
+            ['git', 'rev-parse', 'refs/heads/git-annex'],
+            {'GIT_DIR': directory})
+
+    try:
+    finally:
+        if released:
+            os.remove(commit_lock)
+
+if __name__ == '__main__':
+    prog = sys.argv[0]
+	if len(sys.argv) < 3:  # need 2 arguments excluding $0
+		sys.exit(f"usage: {prog} <command> <directory> ...")
+    (command, directory) = sys.argv[1:3]
+    argv = ['git-annex-shell', command, directory]
+    argv.extend(sys.argv[3:])
+
+    # These are read-only operations and thus do not warrant audit
+    if command in {'configlist', 'inannex'}:
+        just_exec(argv)
+
+    commondir = tempfile.TemporaryDirectory()
+    try:
+        (start_rev, status) = callve_once(
+                ['git', 'rev-parse', 'refs/heads/git-annex'],
+                {'GIT_DIR': directory})
+        start_tree = chomp(current)
+        start_time = datetime.datetime.now().astimezone()
+
+        for want in ('packed-refs', 'refs', 'info', 'hooks'):
+            wsrc = os.path.join(directory, want)
+            if not os.path.exists(wsrc):
+                continue
+            wdst = os.path.join(commondir, want)
+            os.makedirs(os.path.dirname(wdst), exist_ok=True)
+            if os.path.isfile(wsrc):
+                shutil.copy(wsrc, wdst)
+            else:
+                shutil.copytree(wsrc, wdst)
+
+        def TRAP(signal, frame):
+            commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
+            sys.exit(signal)
+
+        for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(bad, TRAP)
+
+        status = ipc.Popen(argv, env={'GIT_COMMON_DIR': commondir}).wait()
+
+        commit(start_tree, start_time, commondir, directory, argv, {'status': status})
+    finally:
+        commondir.cleanup()

@@ -497,7 +497,10 @@ elsif ($words[0] eq 'git-annex-shell') {
 	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
 	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
 	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
-	exec_please($words[0], @words);
+	my $prog = shift @words;
+	my $exe = File::Spec->catfile('git-shell-commands', $prog);
+	-f $exe && -x _ or $exe = $prog;
+	exec_please($exe, $prog, @words);
 }
 else {
 	LOG "from $peer_info: BUG (how did command $word[0] make it here?)";
