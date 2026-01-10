@@ -175,8 +175,8 @@ foreach (@user_auth) {
 	}
 }
 unless ($user_have) {
-	LOG "[$peer_info] publickey authentication not found:",
-	Data::Dumper->new([\@user_auth])->Terse(1)->Useqq(1)->Dump;
+	LOG "[$peer_info] publickey authentication not ",
+	"found for auth info: ", stringify(\@user_auth);
 	die <<WOW;
 How did you make it here without publickey authentication?
 WOW
