@@ -1,0 +1,22 @@
+#!/bin/sh
+# This is perhaps one of the only commands that bypasses auditing.
+# USE WITH CARE.
+
+[ $# -ge 3 ] || { echo "usage: $0 directory USER PERM ..." >&2; exit 1; }
+export GIT_DIR=$1
+[ $(($# % 2)) -eq 1 ] || { echo "expected pairs" >&2; exit 1; }
+[ -n "$GIT_AUTHOR_NAME" ] || { echo "Need to know who you are." >&2; exit 1; }
+
+(
+	shift
+	while [ $# -ne 0 ]; do
+		if [ "$1" = 'DEFAULT' ]; then
+			git config shell.permission "$2"
+		else
+			git config shell."$1".permission "$2"
+		fi
+		shift 2
+	done
+)
+
+store-meta -m 'init acl' "$GIT_DIR"
