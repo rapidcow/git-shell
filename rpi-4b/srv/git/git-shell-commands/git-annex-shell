@@ -15,8 +15,25 @@ import datetime
 import time
 
 
-def chomp(string, *, eol='\n'):
-    return string.removesuffix(string, eol)
+def get_trailer():
+    trailer = []
+    # Format it in the same way post-receive formats it
+    try:
+        trailer.append("Submitted-by: {os.environ['REMOTE_IDENT']}\n")
+    except KeyError:
+        pass
+    try:
+        trailer.append("From: {os.environ['SSH_CONNECTION_FROM']}\n")
+    except KeyError:
+        pass
+    try:
+        trailer.append("Host: {os.environ['SSH_CONNECTION_HOST']}\n")
+    except KeyError:
+        pass
+
+    if trailer:
+        return "\n" + ''.join(trailer)
+    return ''
 
 
 def commit(start_tree, start_time, commondir, directory, argv, info):
@@ -27,22 +44,7 @@ def commit(start_tree, start_time, commondir, directory, argv, info):
             enumerate(argv),
         )
     )
-    # Format it in the same way post-receive formats it
-    try:
-        trailer += "Submitted-by: {os.environ['REMOTE_IDENT']}\n"
-    except KeyError:
-        pass
-    try:
-        trailer += "From: {os.environ['SSH_CONNECTION_FROM']}\n"
-    except KeyError:
-        pass
-    try:
-        trailer += "Host: {os.environ['SSH_CONNECTION_HOST']}\n"
-    except KeyError:
-        pass
-
-    if trailer:
-        trailer = "\n" + trailer
+    trailer = get_trailer()
 
     if 'status' in info:
         status = info['status']
@@ -137,9 +139,9 @@ Information about the child process:
 {trailer}\
 """.encode('utf-8'))
             chld.stdin.flush()
-            blob_oid = chld.stdout.readline()
+            blob_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
         if blob_oid:
-            callve(['git', 'update-ref', error_ref, blob_oid], {'GIT_DIR': directory})
+            ipc.Popen(['git', 'update-ref', error_ref, blob_oid], {'GIT_DIR': directory}).wait()
         return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
 
     open(commit_lock, 'w').close()
@@ -171,12 +173,30 @@ Information about the child process:
             assert real_tree and status == 0
             tree_used = 'from my commit'
 
+        if bool(start_tree) != bool(ref_tree) or start_tree != ref_tree:
+            parent_tree = ref_tree or start_tree
+            start_tree_desc = f"was at {start_tree}" if start_tree or 'did not exist'
+            ref_tree_desc = f"is at {ref_tree}" if ref_tree or 'does not exist'
+            parent_desc = f"on {parent_tree}" if parent_tree or "on neither"
+            describe_race = f"""\
+I have also observed a possible race condition:
+Initially, refs/heads/git-annex {start_tree_desc};
+however, refs/heads/git-annex now {ref_tree_desc}.
+For that, I will be basing {parent_desc}.
+"""
+        else:
+            # Take any one of the two, and compare
+            if ref_tree:
+                describe_race = f"Before this, refs/heads/git-annex was at {ref_tree}.\n"
+            else:
+                describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
+
         with pipeve(['git', 'commit-tree',
                      # The first parent is only meaningful when git-annex
                      # was already in somewhere; otherwise, our second parent
                      # (which we attempt to "certify" here) might as well
                      # just be the first (and only) parent.
-                     *['-p', ref_tree] * bool(ref_tree),
+                     *['-p', parent_tree] * bool(parent_tree),
                      *['-p', my_tree],
                      '-F', '-', real_tree],
                     {'GIT_DIR': directory}) as chld:
@@ -184,18 +204,55 @@ Information about the child process:
 {subject}
 
 For this commit, I read the tree {tree_used}.
+{describe_race}
+
+My commit was {my_tree}.
 
 The following command was executed:
 {pretty_argv}\
 
-Transaction began at: {start_time}
-Transaction ended at: {end_time}
+This transaction began at: {start_time}
+This transaction ended at: {end_time}
 
 {epilogue}
+{trailer}\
 """.encode('utf-8'))
+            chld.stdin.flush()
+            commit_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
+
+        status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid]).wait()
+        if status == 0:
+            return (ref_tree, commit_oid, 'success')
+        else
+            return (ref_tree, ref_tree, 'failure')
     finally:
         if released:
             os.remove(commit_lock)
+
+
+def run_post_receive(old_oid, new_oid, status):
+    # actually, returning the status is silly -- post-receive never get to see it
+    # or maybe....
+    recv_hook = os.path.join(directory, 'hooks', 'post-receive')
+    if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
+        with ipc.Popen([recv_hook], stdin=ipc.PIPE, cwd=directory, env={
+            'GIT_DIR': '.', 'UPDATE_STATUS': status,
+        }) as chld:
+            chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
+            chld.stdin.close()
+
+
+def pipeve(argv, envp):
+    return ipc.Popen(argv, env=envp, stdin=ipc.PIPE, stdout=ipc.PIPE)
+
+def callve_once(argv, envp, *, encoding='utf-8', errors='strict'):
+    text = dict(text=True, encoding=encoding, errors=errors)
+    with ipc.Popen(argv, *text, env=envp, stdout=ipc.PIPE) as chld:
+        line = chld.stdout.readline().removesuffix("\n")
+        chld.stdout.close()
+        status chld.wait()
+        return (line, status)
+
 
 if __name__ == '__main__':
     prog = sys.argv[0]
@@ -228,7 +285,9 @@ if __name__ == '__main__':
                 shutil.copytree(wsrc, wdst)
 
         def TRAP(signal, frame):
-            commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
+            result = commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
+            if result:
+                run_post_receive(*result)
             sys.exit(signal)
 
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -236,6 +295,8 @@ if __name__ == '__main__':
 
         status = ipc.Popen(argv, env={'GIT_COMMON_DIR': commondir}).wait()
 
-        commit(start_tree, start_time, commondir, directory, argv, {'status': status})
+        result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
+        if result:
+            run_post_receive(*result)
     finally:
         commondir.cleanup()
