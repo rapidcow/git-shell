@@ -306,7 +306,7 @@ def main():
         start_time = datetime.datetime.now().astimezone()
         logger.debug('start_tree=%r start_time=%r', start_tree, str(start_time))
 
-        for want in ('config', 'hooks', 'info', 'packed-refs', 'refs'):
+        for want in ('config', 'hooks', 'info', 'packed-refs', 'refs', 'HEAD'):
             wsrc = os.path.join(directory, want)
             if not os.path.exists(wsrc):
                 continue
@@ -316,10 +316,11 @@ def main():
                 shutil.copy(wsrc, wdst)
             else:
                 shutil.copytree(wsrc, wdst)
-        # For a Git repository to be complete...
-        with open(os.path.join(commondir, 'HEAD'), 'xb') as fp:
-            fp.write(b"ref: refs/heads/git-annex\n")
-        os.mkdir(os.path.join(commondir, 'objects'))
+
+        os.symlink(
+            os.path.abspath(os.path.join(directory, 'objects')),
+            os.path.join(commondir, 'objects')
+        )
 
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
