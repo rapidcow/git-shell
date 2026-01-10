@@ -116,6 +116,7 @@ Call stack (most recent call last):
 
     logger.info('obtained? %s', released)
     if not released:
+        logger.error('no lock obtained (300s timeout)')
         pid = os.getpid()
         error_now = datetime.datetime.now(datetime.timezone.utc)
         error_ref = error_now \
@@ -261,7 +262,7 @@ def run_post_receive(directory, old_oid, new_oid, status):
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
             chld.stdin.close()
             status = chld.wait()
-            logger.log('child exit code = %d', status)
+            logger.debug('post-receive exit code = %d', status)
 
 
 def pipeve(argv, envp):
