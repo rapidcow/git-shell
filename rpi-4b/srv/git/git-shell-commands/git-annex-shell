@@ -25,6 +25,19 @@ def exec_please(argv):
     os.execv(exe, argv)
 
 
+def env_merge(env_spec):
+    amalgamation = dict(os.environ)
+    for reserved in {'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'}:
+        if reserved in amalgamation:
+            amalgamation.pop(reserved, None)
+    for name, value in env_spec.items():
+        if value is None:
+            amalgamation.pop(name, None)
+        else:
+            amalgamation[name] = value
+    return amalgamation
+
+
 def get_trailer():
     trailer = []
     # Format it in the same way post-receive formats it
@@ -90,7 +103,7 @@ Call stack (most recent call last):
 
     (my_tree, status) = callve_once(
             ['git', 'rev-parse', 'refs/heads/git-annex'],
-            {'GIT_COMMON_DIR': commondir, 'GIT_DIR': directory})
+            env_merge({'GIT_COMMON_DIR': commondir, 'GIT_DIR': directory}))
 
     logger.debug('new git-annex is at %r', my_tree)
 
@@ -124,10 +137,11 @@ Call stack (most recent call last):
         # Get the current tree anyways -- might be good for error reporting?
         (ref_tree, _) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
-                {'GIT_DIR': directory})
+                env_merge({'GIT_DIR': directory}))
         end_time = datetime.datetime.now().astimezone()
         end_time_git_date = end_time.strftime('@%s %z')
-        with pipeve(['git', 'hash-object', '-t', 'blob', '--stdin']) as chld:
+        with pipeve(['git', 'hash-object', '-t', 'blob', '--stdin'],
+                    env_merge({'GIT_DIR': directory})) as chld:
             chld.stdin.write(f"""\
 Lock timeout last resort report: {error_now}
 
@@ -156,7 +170,8 @@ Information about the child process:
             chld.stdin.flush()
             blob_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
         if blob_oid:
-            ipc.Popen(['git', 'update-ref', error_ref, blob_oid], {'GIT_DIR': directory}).wait()
+            ipc.Popen(['git', 'update-ref', error_ref, blob_oid],
+                      env_merge({os.environ, 'GIT_DIR': directory})).wait()
         return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
 
     open(commit_lock, 'w').close()
@@ -218,7 +233,7 @@ For that, I will be basing {parent_desc}.
                      *['-p', parent_tree] * bool(parent_tree),
                      *['-p', my_tree],
                      '-F', '-', real_tree],
-                    {'GIT_DIR': directory}) as chld:
+                    env_merge({'GIT_DIR': directory})) as chld:
             chld.stdin.write(f"""\
 {subject}
 
@@ -256,9 +271,9 @@ def run_post_receive(directory, old_oid, new_oid, status):
     recv_hook = os.path.join(directory, 'hooks', 'post-receive')
     if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
         recv_path = os.path.join('hooks', 'post-receive')
-        with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env={
+        with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env=env_merge(
             'GIT_DIR': '.', 'UPDATE_STATUS': status,
-        }) as chld:
+        })) as chld:
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
             chld.stdin.close()
             status = chld.wait()
@@ -350,7 +365,7 @@ def main():
             signal.signal(bad, TRAP)
 
         logger.debug('Indirect exec: %r GIT_COMMON_DIR=%r', argv, commondir)
-        status = ipc.Popen(argv, env={'GIT_COMMON_DIR': commondir}).wait()
+        status = ipc.Popen(argv, env=env_merge({'GIT_COMMON_DIR': commondir})).wait()
         logger.debug('child died with %d', status)
 
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
