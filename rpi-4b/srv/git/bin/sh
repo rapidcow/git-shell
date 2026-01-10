@@ -157,7 +157,8 @@ if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
 		$peer_info = join('', map { "$_ => " } addr_port(@pxntion)) . $peer_info;
 		if (defined $delim) {
 			delete $ENV{'SSH_ORIGINAL_COMMAND'};
-		} else {
+		}
+		else {
 			$ENV{'SSH_ORIGINAL_COMMAND'} = $command;
 		}
 	}
@@ -284,7 +285,8 @@ KEY:
 			last KEY;
 		}
 	}
-	$peer_info .= " $user_fullname (publickey $user_have)";
+	$peer_info .= " $user_fullname";
+	$peer_info .= " (publickey $user_have)" unless $user_fullname eq 'ANONYMOUS';
 	1;
 } or do {
 	LOG "[$peer_info] error processing authorized_keys: $@";
