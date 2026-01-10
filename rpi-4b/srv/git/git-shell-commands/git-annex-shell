@@ -306,6 +306,7 @@ if __name__ == '__main__':
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
                 {'GIT_DIR': directory})
         start_time = datetime.datetime.now().astimezone()
+        logger.debug('start_tree=%r start_time=%s', start_tree, start_time)
 
         for want in ('packed-refs', 'refs', 'info', 'hooks'):
             wsrc = os.path.join(directory, want)
@@ -319,14 +320,17 @@ if __name__ == '__main__':
                 shutil.copytree(wsrc, wdst)
 
         def TRAP(signal, frame):
+            logger.debug('signal %d caught!', signal)
             result = commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
             if result:
                 run_post_receive(*result)
             sys.exit(signal)
 
+        logger.debug('registering trap')
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(bad, TRAP)
 
+        logger.debug('controlled exec now: %r', argv)
         status = ipc.Popen(argv, env={'GIT_COMMON_DIR': os.fspath(commondir)}).wait()
 
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
