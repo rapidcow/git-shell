@@ -240,7 +240,7 @@ This transaction ended at: {end_time}
             os.remove(commit_lock)
 
 
-def run_post_receive(old_oid, new_oid, status):
+def run_post_receive(directory, old_oid, new_oid, status):
     # actually, returning the status is silly -- post-receive never get to see it
     # or maybe....
     recv_hook = os.path.join(directory, 'hooks', 'post-receive')
@@ -264,14 +264,14 @@ def callve_once(argv, envp, *, encoding='utf-8', errors='strict'):
         return (line, status)
 
 
+# https://docs.python.org/3/howto/logging-cookbook.html
+logger = logging.getLogger('git-annex-shell')
+logger.setLevel(logging.DEBUG)
+
 def main():
     prog = sys.argv[0]
     if len(sys.argv) < 3:  # need 2 arguments excluding $0
         sys.exit(f"usage: {prog} <command> <directory> ...")
-
-    # https://docs.python.org/3/howto/logging-cookbook.html
-    logger = logging.getLogger(prog)
-    logger.setLevel(logging.DEBUG)
 
     # create file handler
     fh = logging.FileHandler('/var/log/git/annex/shell.log')
@@ -326,7 +326,7 @@ def main():
             result = commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
             logger.debug('commit result = %r', result)
             if result:
-                run_post_receive(*result)
+                run_post_receive(directory, *result)
                 logger.debug('running post-receive')
             logger.debug('goodbye cruel world...')
             sys.exit(signal)
@@ -343,14 +343,13 @@ def main():
         logger.debug('commit result = %r', result)
         if result:
             logger.debug('running post-receive')
-            run_post_receive(*result)
+            run_post_receive(directory, *result)
 
 
 if __name__ == '__main__':
     try:
         main()
     except:
-        import traceback
         logger.error("main program exited")
         logger.error(traceback.format_exc())
         raise
