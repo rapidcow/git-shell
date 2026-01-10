@@ -19,43 +19,19 @@ use constant X_OK => 4;   # git-upload-archive
 use constant A_OK => 8;   # append ONLY (subset of W_OK)
 use constant S_OK => 16;  # clobber ok
 
-BEGIN {
-	my $user = getpwuid($<)->name;
-
-	if ($user eq 'git') {
-		*LOG = sub {
-			# In case we are blocked by flock
-			my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
-			push @mesg, @_;
-			chomp @mesg;
-			sysopen my $LOG, '/var/log/git/shell.log',
-				O_WRONLY | O_APPEND | O_CREAT,
-				0640 or die "log error: $!\n";
-			flock($LOG, LOCK_EX) or die "log error: $!\n";
-			print $LOG @mesg, "\n" or die "log error: $!\n";
-			flock($LOG, LOCK_UN) or die "log error: $!\n";
-			close $LOG or die "log error: $!\n";
-		};
-	}
-	elsif ($user eq 'anygit') {
-		*LOG = sub {
-			# In case we are blocked by flock
-			my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
-			push @mesg, @_;
-			chomp @mesg;
-			sysopen my $LOG, '/var/log/git/anon_shell.log',
-				O_WRONLY | O_APPEND | O_CREAT,
-				0640 or die "log error: $!\n";
-			flock($LOG, LOCK_EX) or die "log error: $!\n";
-			print $LOG @mesg, "\n" or die "log error: $!\n";
-			flock($LOG, LOCK_UN) or die "log error: $!\n";
-			close $LOG or die "log error: $!\n";
-		};
-	}
-	else {
-		die "User $user cannot run git-shell.\n";
-	}
-}
+sub LOG {
+	# In case we are blocked by flock
+	my @mesg = "[@{[scalar gmtime time]} pid=$$] ";
+	push @mesg, @_;
+	chomp @mesg;
+	sysopen my $LOG, '/var/log/git/shell.log',
+		O_WRONLY | O_APPEND | O_CREAT,
+		0640 or die "log error: $!\n";
+	flock($LOG, LOCK_EX) or die "log error: $!\n";
+	print $LOG @mesg, "\n" or die "log error: $!\n";
+	flock($LOG, LOCK_UN) or die "log error: $!\n";
+	close $LOG or die "log error: $!\n";
+};
 
 sub stringify
 {
@@ -69,6 +45,22 @@ sub DIE_DIE_DIE
 	CORE::die("internal error, sorry\n");
 	eval { POSIX::_exit(&POSIX::EXIT_FAILURE) };
 	exit -1;
+}
+
+sub addr_port
+{
+	my ($addr, $port) = @_;
+	$addr =~ /:/ and $addr = "[$addr]";
+	"$addr:$port";
+}
+
+BEGIN {
+	$SIG{'__DIE__'} = sub {
+		# Mask all conceivable errnos
+		$! = 0;
+		$? = 0;
+		CORE::die(@_);
+	};
 }
 
 my $peer_info = '???';
@@ -143,13 +135,28 @@ my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
 	}
 	@nextion;
 };
-# If addr is IPv6....
-foreach (\$peer_addr, \$host_addr) {
-	$$_ =~ /:/ and $$_ = "[$$_]";
+$ENV{'SSH_CONNECTION_FROM'} = addr_port($peer_addr, $peer_port);
+$ENV{'SSH_CONNECTION_HOST'} = addr_port($host_addr, $host_port);
+$peer_info = "$ENV{SSH_CONNECTION_FROM} => $ENV{SSH_CONNECTION_HOST}";
+
+if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
+	my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
+	if ($command =~ s/^'SSH_CONNECTION='([^']+)'( |$)//) {
+		my ($pxntion, $delim) = $1;
+		LOG "proxy override $ENV{SSH_CONNECTION} => $pxntion";
+		my @pxntion = split ' ', $pxntion, 5;
+		if (@pxntion < 4 || grep { !$_ } @pxntion) {
+			LOG "error parsing proxied SSH_CONNECTION: ",
+			"some untrue values in: ", stringify(\@pxntion);
+			DIE_DIE_DIE;
+		}
+		if (defined $delim) {
+			delete $ENV{'SSH_CONNECTION'};
+		} else {
+			$ENV{'SSH_CONNECTION'} = $command;
+		}
+	}
 }
-$peer_info = "$peer_addr:$peer_port => $host_addr:$host_port";
-$ENV{'SSH_CONNECTION_FROM'} = "$peer_addr:$peer_port";
-$ENV{'SSH_CONNECTION_HOST'} = "$host_addr:$host_port";
 
 my @user_auth = do {
 	my $user_auth = $ENV{'SSH_USER_AUTH'};
@@ -272,6 +279,7 @@ KEY:
 			last KEY;
 		}
 	}
+	$peer_info .= " $user_fullname (publickey $user_have)";
 	1;
 } or do {
 	LOG "[$peer_info] error processing authorized_keys: $@";
@@ -286,7 +294,7 @@ unless ($user_id) {
 $ENV{'REMOTE_USER'} = $user_id;
 $ENV{'REMOTE_NAME'} = $user_name;
 $ENV{'REMOTE_IDENT'} = $user_fullname;
-$peer_info .= " $user_fullname (publickey $user_have)";
+
 
 my @other_ok = grep { $_ ne 'no-interactive-login' } do {
 	my @ok;

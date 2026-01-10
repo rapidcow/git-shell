@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+if [[ -v SSH_ORIGINAL_COMMAND ]]; then
+	exec ssh git@localhost "SSH_CONNECTION='$SSH_CONNECTION' $SSH_ORIGINAL_COMMAND"
+else
+	exec ssh git@localhost "SSH_CONNECTION='$SSH_CONNECTION'"
+fi
