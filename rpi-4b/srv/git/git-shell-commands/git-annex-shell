@@ -306,7 +306,7 @@ def main():
         start_time = datetime.datetime.now().astimezone()
         logger.debug('start_tree=%r start_time=%r', start_tree, str(start_time))
 
-        for want in ('packed-refs', 'refs', 'info', 'hooks'):
+        for want in ('config', 'hooks', 'info', 'packed-refs', 'refs'):
             wsrc = os.path.join(directory, want)
             if not os.path.exists(wsrc):
                 continue
@@ -316,6 +316,10 @@ def main():
                 shutil.copy(wsrc, wdst)
             else:
                 shutil.copytree(wsrc, wdst)
+
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug('my commondir is looking good')
+            logger.debug(ipc.check_output(['tree', commondir]))
 
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
