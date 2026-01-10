@@ -53,7 +53,7 @@ sub addr_port
 	while (@_) {
 		my ($addr, $port) = splice @_, 0, 2;
 		$addr =~ /:/ and $addr = "[$addr]";
-		"$addr:$port";
+		push @nice, "$addr:$port";
 	}
 	wantarray ? $nice[0] : @nice;
 }
