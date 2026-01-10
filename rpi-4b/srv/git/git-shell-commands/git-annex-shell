@@ -264,7 +264,7 @@ def callve_once(argv, envp, *, encoding='utf-8', errors='strict'):
         return (line, status)
 
 
-if __name__ == '__main__':
+def main():
     prog = sys.argv[0]
     if len(sys.argv) < 3:  # need 2 arguments excluding $0
         sys.exit(f"usage: {prog} <command> <directory> ...")
@@ -276,17 +276,17 @@ if __name__ == '__main__':
     # create file handler
     fh = logging.FileHandler('/var/log/git/annex/shell.log')
     fh.setLevel(logging.DEBUG)
-    # create console handler
-    ch = logging.StreamHandler()
-    ch.setLevel(logging.ERROR)
+    ## create console handler
+    #ch = logging.StreamHandler()
+    #ch.setLevel(logging.ERROR)
     # format handlers
     formatter = logging.Formatter('[%(asctime)s pid=%(process)d] %(filename)s:%(lineno)d [%(levelname)s] %(message)s')
     fh.setFormatter(formatter)
-    ch.setFormatter(formatter)
+    #ch.setFormatter(formatter)
     # register handlers
     logger.addHandler(fh)
-    logger.addHandler(ch)
-    del fh, ch
+    #logger.addHandler(ch)
+    del fh
 
     (command, directory) = sys.argv[1:3]
     # This bit by git-annex is useless if we're already ${HOME}
@@ -336,3 +336,13 @@ if __name__ == '__main__':
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
         if result:
             run_post_receive(*result)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except:
+        import traceback
+        logger.error("main program exited")
+        logger.error(traceback.format_exc())
+        raise
