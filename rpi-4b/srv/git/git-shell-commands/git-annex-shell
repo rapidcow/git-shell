@@ -316,11 +316,10 @@ def main():
                 shutil.copy(wsrc, wdst)
             else:
                 shutil.copytree(wsrc, wdst)
-
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug('my commondir is looking good')
-            logger.debug('my CONFIG:')
-            logger.debug('%s', ipc.check_output(['cat', os.path.join(commondir, 'config')], text=True))
+        # For a Git repository to be complete...
+        with open(os.path.join(directory, 'HEAD'), 'wb') as fp:
+            fp.write(b"refs: refs/heads/master\n")
+        os.mkdir(os.path.join(directory, 'objects'))
 
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
@@ -336,7 +335,7 @@ def main():
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(bad, TRAP)
 
-        logger.debug('Indirect exec: %r COMMON_DIR=%r', argv, commondir)
+        logger.debug('Indirect exec: %r GIT_COMMON_DIR=%r', argv, commondir)
         status = ipc.Popen(argv, env={'GIT_COMMON_DIR': commondir}).wait()
         logger.debug('child died with %d', status)
 
