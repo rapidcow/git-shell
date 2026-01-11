@@ -112,7 +112,6 @@ Call stack (most recent call last):
         # Can't commit anything....
         return
 
-    logger.info('obtain a lock')
     commit_lock = os.path.join(directory, 'annex', 'commitlock')
     wait_begin = time.time()
     released = False
@@ -128,7 +127,7 @@ Call stack (most recent call last):
             print('(Waiting for log to be released...)\n', sys.stderr)
         time.sleep(t)
 
-    logger.info('obtained? %s', released)
+    logger.debug('obtained? %s', released)
     if not released:
         logger.error('no lock obtained (300s timeout)')
         pid = os.getpid()
@@ -180,7 +179,9 @@ Information about the child process:
         # commit ref-update nonetheless
         return (start_tree, ref_tree, f"Update ref via {subject!r}: failed")
 
-    open(commit_lock, 'w').close()
+    with open(commit_lock, 'w', encoding='us-ascii') as fp:
+        fp.write(f"{os.getpid()}\n")
+
     logger.info('LOCK')
 
     try:
