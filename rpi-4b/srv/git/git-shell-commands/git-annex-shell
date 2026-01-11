@@ -354,9 +354,9 @@ def main():
         # share the object database -- you will follow it,
         # right Linux?
         for need in ('config', 'hooks', 'info', 'objects', 'annex'):
-            nsrc = os.path.abspath(os.path.join(directory, 'objects'))
+            nsrc = os.path.abspath(os.path.join(directory, need))
             if os.path.exists(nsrc):
-                ndst = os.path.join(commondir, 'objects')
+                ndst = os.path.join(commondir, need)
                 os.symlink(nsrc, ndst)
 
         def TRAP(signal, frame):
