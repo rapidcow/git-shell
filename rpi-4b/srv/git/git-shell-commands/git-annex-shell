@@ -42,15 +42,15 @@ def get_trailer():
     trailer = []
     # Format it in the same way post-receive formats it
     try:
-        trailer.append("Submitted-by: {os.environ['REMOTE_IDENT']}\n")
+        trailer.append(f"Submitted-by: {os.environ['REMOTE_IDENT']}\n")
     except KeyError:
         pass
     try:
-        trailer.append("From: {os.environ['SSH_CONNECTION_FROM']}\n")
+        trailer.append(f"From: {os.environ['SSH_CONNECTION_FROM']}\n")
     except KeyError:
         pass
     try:
-        trailer.append("Host: {os.environ['SSH_CONNECTION_HOST']}\n")
+        trailer.append(f"Host: {os.environ['SSH_CONNECTION_HOST']}\n")
     except KeyError:
         pass
 
