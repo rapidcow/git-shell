@@ -266,7 +266,7 @@ This transaction ended at: {end_time}
         logger.debug('commit-tree = %d oid %r', status, commit_oid)
 
         status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid]).wait()
-        logger.debug('update-ref refs/heads/git-annex %r = %d', commit_oid)
+        logger.debug('update-ref refs/heads/git-annex %r = %d', commit_oid, status)
         if status == 0:
             return (ref_tree, commit_oid, 'success')
         else:
@@ -284,7 +284,7 @@ def run_post_receive(directory, old_oid, new_oid, status):
     if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
         recv_path = os.path.join('hooks', 'post-receive')
         with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env=env_merge({
-            'UPDATE_STATUS': status,  # just unset GIT_DIR entirely
+            'GIT_DIR': '.', 'UPDATE_STATUS': status,  # ok, we still need to define GIT_DIR...
         })) as chld:
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
             chld.stdin.close()
