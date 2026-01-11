@@ -4,6 +4,7 @@
 import logging
 import itertools
 
+import fcntl
 import os
 import signal
 
@@ -194,10 +195,37 @@ Information about the child process:
 
         end_time = datetime.datetime.now().astimezone()
 
-        index_file = os.path.join(directory, 'annex', 'index')
+        # This is expensive -- yes.  But I'd rather have this than
+        # have to see this:
+        #
+        #    fatal: Unable to create '/srv/git/our/cooper/drv.git/annex/index.lock': File exists.
+        #
+        #    Another git process seems to be running in this repository, e.g.
+        #    an editor opened by 'git commit'. Please make sure all processes
+        #    are terminated then try again. If it still fails, a git process
+        #    may have crashed in this repository earlier:
+        #    remove the file manually to continue.
+        #
+        # It is said that git uses *.lock instead of fcntl lock
+        # according to Joey; I suppose the conflict arises from
+        # both git-annex and us trying to commit at the same time.
+        #
+        # https://git-annex.branchable.com/devblog/day_27__locking_fun/
+        real_index = os.path.join(directory, 'annex', 'index')
+        copy_index = os.path.join(commondir, 'index')
+        with open(real_index, 'rb') as real_fp:
+            logger.debug('flock LOCK_EX on %r', real_index)
+            fcntl.flock(real_fp.fileno(), fcntl.LOCK_EX)
+            logger.debug('flock LOCK_EX on %r obtained', real_index)
+            with open(copy_index, 'wb') as copy_fp:
+                shutil.copyfile(real_index, copy_index)
+            logger.debug('flock LOCK_UN on %r', real_index)
+            fcntl.flock(real_fp.fileno(), fcntl.LOCK_UN)
+            logger.debug('flock LOCK_UN on %r released', real_index)
         (real_tree, wrte_status) = callve_once(
                 ['git', 'write-tree'],
-                env_merge({'GIT_INDEX_FILE': index_file, 'GIT_DIR': directory}))
+                env_merge({'GIT_INDEX_FILE': copy_index, 'GIT_DIR': directory}))
+        os.remove(copy_index)
 
         if real_tree:
             tree_used = 'from the index'
