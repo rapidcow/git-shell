@@ -1,1 +1,5 @@
 gauth
+shell
+*.pot
+*.mo
+*~
