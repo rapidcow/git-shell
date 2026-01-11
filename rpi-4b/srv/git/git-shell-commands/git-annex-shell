@@ -246,7 +246,6 @@ I will be basing this commit {parent_desc}.
 
 For this commit, I read the tree {tree_used}.
 {describe_race}
-
 My commit was {my_tree}.
 
 The following command was executed:
@@ -254,7 +253,6 @@ The following command was executed:
 
 This transaction began at: {start_time}
 This transaction ended at: {end_time}
-
 {epilogue}
 {trailer}\
 """.encode('utf-8'))
