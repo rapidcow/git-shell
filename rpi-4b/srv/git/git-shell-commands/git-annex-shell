@@ -338,20 +338,22 @@ def main():
         start_time = datetime.datetime.now().astimezone()
         logger.debug('start_tree=%r start_time=%r', start_tree, str(start_time))
 
-        for want in ('config', 'hooks', 'info', 'packed-refs', 'refs', 'HEAD'):
+        for want in ('packed-refs', 'refs', 'HEAD'):
             wsrc = os.path.join(directory, want)
             if not os.path.exists(wsrc):
                 continue
             wdst = os.path.join(commondir, want)
             os.makedirs(os.path.dirname(wdst), exist_ok=True)
-            if os.path.isfile(wsrc):
+            if os.path.islink(wsrc):
+                os.symlink(os.readlink(wsrc), wdst)
+            elif os.path.isfile(wsrc):
                 shutil.copy(wsrc, wdst)
             else:
                 shutil.copytree(wsrc, wdst)
 
         # share the object database -- you will follow it,
         # right Linux?
-        for need in ('objects', 'annex'):
+        for need in ('config', 'hooks', 'info', 'objects', 'annex'):
             nsrc = os.path.abspath(os.path.join(directory, 'objects'))
             if os.path.exists(nsrc):
                 ndst = os.path.join(commondir, 'objects')
