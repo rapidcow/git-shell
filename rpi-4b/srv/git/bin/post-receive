@@ -65,9 +65,12 @@ unless (exists $ENV{'SSH_CONNECTION_HOST'} && exists $ENV{'SSH_CONNECTION_FROM'}
 	# Git shell should have set these, so just split...
 	@ENV{qw(GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL)} = @ENV{qw(REMOTE_NAME REMOTE_USER)};
 	push @trailer, "Submitted-by: $ENV{REMOTE_IDENT}" if $ENV{'REMOTE_IDENT'};
-	push @trailer, "Status: $ENV{UPDATE_STATUS}" if $ENV{'UPDATE_STATUS'};
 	push @trailer, "From: $ENV{SSH_CONNECTION_FROM}";
 	push @trailer, "Host: $ENV{SSH_CONNECTION_HOST}";
+}
+
+if ($ENV{'UPDATE_STATUS'}) {
+	$message[0] = $ENV{'UPDATE_STATUS'};
 }
 
 my (@create, @update, @delete);

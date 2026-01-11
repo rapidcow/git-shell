@@ -176,7 +176,8 @@ Information about the child process:
             status = ipc.Popen(['git', 'update-ref', error_ref, blob_oid],
                                env_merge({'GIT_DIR': directory})).wait()
             logger.debug('update-ref %s %r = %d', error_ref, blob_oid, status)
-        return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
+        # commit ref-update nonetheless
+        return (start_tree, ref_tree, f"Update ref via {subject!r}: failed")
 
     open(commit_lock, 'w').close()
     logger.info('LOCK')
@@ -228,6 +229,16 @@ I will be basing this commit {parent_desc}.
             else:
                 describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
 
+        commit_env = {'GIT_DIR': directory}
+        try:
+            commit_env['GIT_AUTHOR_NAME'] = os.environ['REMOTE_NAME']
+        except KeyError:
+            pass
+        try:
+            commit_env['GIT_AUTHOR_EMAIL'] = os.environ['REMOTE_USER']
+        except KeyError:
+            pass
+
         with pipeve(['git', 'commit-tree',
                      # The first parent is only meaningful when git-annex
                      # was already in somewhere; otherwise, our second parent
@@ -236,7 +247,7 @@ I will be basing this commit {parent_desc}.
                      *['-p', parent_tree] * bool(parent_tree),
                      *['-p', my_tree],
                      '-F', '-', real_tree],
-                    env_merge({'GIT_DIR': directory})) as chld:
+                    env_merge(commit_env)) as chld:
             chld.stdin.write(f"""\
 {subject}
 
@@ -256,15 +267,15 @@ This transaction ended at: {end_time}
             commit_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
             status = chld.wait()
 
-        logger.debug('commit-tree = %d oid %r', status, commit_oid)
+        logger.debug('commit-tree(env = %r) = %d oid %r', commit_env, status, commit_oid)
 
         status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid],
                            env=env_merge({'GIT_DIR': directory})).wait()
         logger.debug('update-ref refs/heads/git-annex %r = %d', commit_oid, status)
         if status == 0:
-            return (ref_tree, commit_oid, 'success')
+            return (ref_tree, commit_oid, f"Update ref via {subject!r}")
         else:
-            return (ref_tree, ref_tree, 'failure')
+            return (ref_tree, ref_tree, f"Update ref via {subject!r}: FAILED")
     finally:
         if released:
             logger.info('UNLOCK')
