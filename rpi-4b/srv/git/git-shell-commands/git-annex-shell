@@ -171,7 +171,7 @@ Information about the child process:
             blob_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
         if blob_oid:
             ipc.Popen(['git', 'update-ref', error_ref, blob_oid],
-                      env_merge({os.environ, 'GIT_DIR': directory})).wait()
+                      env_merge({'GIT_DIR': directory})).wait()
         return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
 
     open(commit_lock, 'w').close()
