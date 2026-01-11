@@ -186,7 +186,7 @@ Information about the child process:
 
         logger.debug('Has it changed? %r => %r', start_tree, ref_tree)
         logger.debug('start_tree=%r my_tree=%r ref_tree=%r', start_tree, my_tree, ref_tree)
-        if ref_tree and my_tree == ref_tree:
+        if ref_tree and start_tree == ref_tree:
             logger.warning('???? No change???')
             # Nothing needs to be done?
             return (start_tree, ref_tree, 'no-op')
