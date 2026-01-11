@@ -252,6 +252,7 @@ This transaction ended at: {end_time}
 {trailer}\
 """.encode('utf-8'))
             chld.stdin.flush()
+            chld.stdin.close()
             commit_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
 
         status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid]).wait()
