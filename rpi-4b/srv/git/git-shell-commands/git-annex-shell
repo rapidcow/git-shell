@@ -271,7 +271,7 @@ def run_post_receive(directory, old_oid, new_oid, status):
     recv_hook = os.path.join(directory, 'hooks', 'post-receive')
     if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
         recv_path = os.path.join('hooks', 'post-receive')
-        with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env=env_merge(
+        with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env=env_merge({
             'GIT_DIR': '.', 'UPDATE_STATUS': status,
         })) as chld:
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
