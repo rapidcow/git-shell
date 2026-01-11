@@ -168,10 +168,14 @@ Information about the child process:
 {trailer}\
 """.encode('utf-8'))
             chld.stdin.flush()
+            chld.stdin.close()
             blob_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
+            status = chld.wait()
+        logger.debug('hash-object blob = %d oid %r', status, blob_oid)
         if blob_oid:
-            ipc.Popen(['git', 'update-ref', error_ref, blob_oid],
-                      env_merge({'GIT_DIR': directory})).wait()
+            status = ipc.Popen(['git', 'update-ref', error_ref, blob_oid],
+                               env_merge({'GIT_DIR': directory})).wait()
+            logger.debug('update-ref %s %r = %d', error_ref, blob_oid, status)
         return (start_tree, ref_tree, 'failure')  # commit ref-update nonetheless
 
     open(commit_lock, 'w').close()
@@ -257,8 +261,12 @@ This transaction ended at: {end_time}
             chld.stdin.flush()
             chld.stdin.close()
             commit_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
+            status = chld.wait()
+
+        logger.debug('commit-tree = %d oid %r', status, commit_oid)
 
         status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid]).wait()
+        logger.debug('update-ref refs/heads/git-annex %r = %d', commit_oid)
         if status == 0:
             return (ref_tree, commit_oid, 'success')
         else:
@@ -276,7 +284,7 @@ def run_post_receive(directory, old_oid, new_oid, status):
     if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
         recv_path = os.path.join('hooks', 'post-receive')
         with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env=env_merge({
-            'GIT_DIR': '.', 'UPDATE_STATUS': status,
+            'UPDATE_STATUS': status,  # just unset GIT_DIR entirely
         })) as chld:
             chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
             chld.stdin.close()
