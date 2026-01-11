@@ -63,7 +63,7 @@ def commit(start_tree, start_time, commondir, directory, argv, info):
     command = argv[1]
     pretty_argv = ''.join(
         itertools.starmap(
-            lambda i, n: f"[{i}] {n!r}\n" if i != 2 else f"[{i}] SPOOFED\n",
+            lambda i, n: f"[{i}] {n!r}\n" if i != 2 else f"[{i}] =SPOOFED=\n",
             enumerate(argv),
         )
     )
