@@ -193,6 +193,10 @@ Information about the child process:
         logger.debug('Has it changed? %r => %r', start_tree, ref_tree)
         logger.debug('start_tree=%r my_tree=%r ref_tree=%r', start_tree, my_tree, ref_tree)
 
+        if start_tree == my_tree == ref_tree:
+            logger.debug("This is a no-op! (a read-only operation perhaps?)")
+            return
+
         end_time = datetime.datetime.now().astimezone()
 
         # This is expensive -- yes.  But I'd rather have this than
