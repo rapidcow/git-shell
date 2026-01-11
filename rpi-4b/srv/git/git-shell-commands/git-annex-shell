@@ -103,7 +103,7 @@ Call stack (most recent call last):
 
     (my_tree, status) = callve_once(
             ['git', 'rev-parse', 'refs/heads/git-annex'],
-            env_merge({'GIT_COMMON_DIR': commondir, 'GIT_DIR': directory}))
+            env_merge({'GIT_DIR': commondir}))
 
     logger.debug('new git-annex is at %r', my_tree)
 
@@ -147,8 +147,8 @@ Lock timeout last resort report: {error_now}
 
 Believe it or not, I cannot wait for the lock file
 {commit_lock!r} to be released.  So I will just dump
-the information I have in my temporary GIT_COMMON_DIR
-and hope that you can figure it out.
+the information I have in my makeshift GIT_DIR and
+pray that you can figure it out.
 
 My original commit subject was going to be:
 {subject}
@@ -182,28 +182,24 @@ Information about the child process:
         # and we should be prepared to handle it....
         (ref_tree, _) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
-                {'GIT_DIR': directory})
+                env_merge({'GIT_DIR': directory}))
 
         logger.debug('Has it changed? %r => %r', start_tree, ref_tree)
         logger.debug('start_tree=%r my_tree=%r ref_tree=%r', start_tree, my_tree, ref_tree)
-        if ref_tree and start_tree == ref_tree:
-            logger.warning('???? No change???')
-            # Nothing needs to be done?
-            return (start_tree, ref_tree, 'no-op')
 
         end_time = datetime.datetime.now().astimezone()
 
         index_file = os.path.join(directory, 'annex', 'index')
         (real_tree, wrte_status) = callve_once(
                 ['git', 'write-tree'],
-                {'GIT_INDEX_FILE': index_file, 'GIT_DIR': directory})
+                env_merge({'GIT_INDEX_FILE': index_file, 'GIT_DIR': directory}))
 
         if real_tree:
             tree_used = 'from the index'
         else:
             (real_tree, status) = callve_once(
                     ['git', 'rev-parse', f"{my_tree}^{{tree}}"],
-                    {'GIT_DIR': directory})
+                    env_merge({'GIT_DIR': directory}))
             assert real_tree and status == 0
             tree_used = 'from my commit'
 
@@ -216,14 +212,21 @@ Information about the child process:
 I have also observed a possible race condition:
 Initially, refs/heads/git-annex {start_tree_desc};
 however, refs/heads/git-annex now {ref_tree_desc}.
-For that, I will be basing {parent_desc}.
+I hope that whoever swooped in there did not
+clobber the original history.  Because of that,
+I will be basing this commit {parent_desc}.
 """
         else:
             # Take any one of the two, and compare
-            if ref_tree:
-                describe_race = f"Before this, refs/heads/git-annex was at {ref_tree}.\n"
+            if my_tree != ref_tree:
+                parent_tree = ''
+                describe_race = f"refs/heads/git-annex has not been altered.\n"
             else:
-                describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
+                parent_tree = ref_tree
+                if ref_tree:
+                    describe_race = f"Before this, refs/heads/git-annex was at {ref_tree}.\n"
+                else:
+                    describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
 
         with pipeve(['git', 'commit-tree',
                      # The first parent is only meaningful when git-annex
@@ -331,7 +334,7 @@ def main():
     with tempfile.TemporaryDirectory() as commondir:
         (start_tree, _) = callve_once(
                 ['git', 'rev-parse', 'refs/heads/git-annex'],
-                {'GIT_DIR': directory})
+                env_merge({'GIT_DIR': directory}))
         start_time = datetime.datetime.now().astimezone()
         logger.debug('start_tree=%r start_time=%r', start_tree, str(start_time))
 
@@ -346,10 +349,13 @@ def main():
             else:
                 shutil.copytree(wsrc, wdst)
 
-        os.symlink(
-            os.path.abspath(os.path.join(directory, 'objects')),
-            os.path.join(commondir, 'objects')
-        )
+        # share the object database -- you will follow it,
+        # right Linux?
+        for need in ('objects', 'annex'):
+            nsrc = os.path.abspath(os.path.join(directory, 'objects'))
+            if os.path.exists(nsrc):
+                ndst = os.path.join(commondir, 'objects')
+                os.symlink(nsrc, ndst)
 
         def TRAP(signal, frame):
             logger.debug('signal %d caught!', signal)
@@ -365,8 +371,8 @@ def main():
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(bad, TRAP)
 
-        logger.debug('Indirect exec: %r GIT_COMMON_DIR=%r', argv, commondir)
-        status = ipc.Popen(argv, env=env_merge({'GIT_COMMON_DIR': commondir})).wait()
+        logger.debug('Indirect exec: %r GIT_DIR=%r', argv, commondir)
+        status = ipc.Popen(argv, env=env_merge({'GIT_DIR': commondir})).wait()
         logger.debug('child died with %d', status)
 
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
