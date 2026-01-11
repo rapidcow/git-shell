@@ -380,8 +380,9 @@ def main():
         for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(bad, TRAP)
 
-        logger.debug('Indirect exec: %r GIT_DIR=%r', argv, commondir)
-        status = ipc.Popen(argv, env=env_merge({'GIT_DIR': commondir})).wait()
+        argv[2] = commondir
+        logger.debug('Indirect exec: %r', argv, commondir)
+        status = ipc.Popen(argv).wait()
         logger.debug('child died with %d', status)
 
         result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
