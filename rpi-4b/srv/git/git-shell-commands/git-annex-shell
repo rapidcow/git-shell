@@ -381,7 +381,7 @@ def main():
             signal.signal(bad, TRAP)
 
         argv[2] = commondir
-        logger.debug('Indirect exec: %r', argv, commondir)
+        logger.debug('Indirect exec: %r', argv)
         status = ipc.Popen(argv).wait()
         logger.debug('child died with %d', status)
 
