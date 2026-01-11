@@ -63,7 +63,7 @@ def commit(start_tree, start_time, commondir, directory, argv, info):
     command = argv[1]
     pretty_argv = ''.join(
         itertools.starmap(
-            lambda i, n: f"[{i}] {n!r}\n",
+            lambda i, n: f"[{i}] {n!r}\n" if i != 2 else "[{i}] SPOOFED",
             enumerate(argv),
         )
     )
@@ -222,15 +222,11 @@ I will be basing this commit {parent_desc}.
 """
         else:
             # Take any one of the two, and compare
-            if my_tree != ref_tree:
-                parent_tree = ''
-                describe_race = f"refs/heads/git-annex has not been altered.\n"
+            parent_tree = start_tree
+            if start_tree:
+                describe_race = f"Before this, refs/heads/git-annex was at {ref_tree}.\n"
             else:
-                parent_tree = ref_tree
-                if ref_tree:
-                    describe_race = f"Before this, refs/heads/git-annex was at {ref_tree}.\n"
-                else:
-                    describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
+                describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
 
         with pipeve(['git', 'commit-tree',
                      # The first parent is only meaningful when git-annex
@@ -253,8 +249,7 @@ The following command was executed:
 
 This transaction began at: {start_time}
 This transaction ended at: {end_time}
-{epilogue}
-{trailer}\
+{epilogue}{trailer}\
 """.encode('utf-8'))
             chld.stdin.flush()
             chld.stdin.close()
