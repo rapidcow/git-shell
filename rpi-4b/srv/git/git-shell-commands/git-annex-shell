@@ -82,7 +82,7 @@ Child died with signal {-status} ({sig2name}).
             subject = (
                 f"git-annex-shell {command}: child exited with code {status}"
                 if status else
-                f"git-annex-shell {command}: child complete!"
+                f"git-annex-shell {command}: complete!"
             )
             epilogue = f"""\
 Child exited with code {status}.
