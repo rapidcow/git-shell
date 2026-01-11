@@ -265,7 +265,8 @@ This transaction ended at: {end_time}
 
         logger.debug('commit-tree = %d oid %r', status, commit_oid)
 
-        status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid]).wait()
+        status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid],
+                           env=env_merge({'GIT_DIR': directory})).wait()
         logger.debug('update-ref refs/heads/git-annex %r = %d', commit_oid, status)
         if status == 0:
             return (ref_tree, commit_oid, 'success')
