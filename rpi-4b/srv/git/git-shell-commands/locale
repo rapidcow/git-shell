@@ -4,4 +4,9 @@ if [ $# -ne 0 ]; then
 	exit 1
 fi
 [[ -v GIT_PROTOCOL ]] && declare -p GIT_PROTOCOL
-exec locale
+# provisionally dump debug log to logged-in users (me) :x
+if [[ -n $REMOTE ]] && [[ $REMOTE_USER != ANONYMOUS ]]; then
+	locale && echo "--- ENV DUMP ---" && env
+else
+	exec locale
+fi
