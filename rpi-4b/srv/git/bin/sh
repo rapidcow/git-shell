@@ -1,7 +1,7 @@
 #!/usr/bin/env perl
 
-use strict;
 use utf8;
+use strict;
 
 use Text::ParseWords;
 use Data::Dumper ();
@@ -71,7 +71,7 @@ UNICODE
 		exit(1);
 	};
 
-	LOG "Test message with $locale_charset: ", stringify ($bits);
+	###LOG "Test message with $locale_charset: ", stringify ($bits);
 }
 
 use open qw(:std :locale);
