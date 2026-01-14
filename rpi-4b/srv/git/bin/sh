@@ -1,5 +1,8 @@
 #!/usr/bin/env perl
 
+use strict;
+use utf8;
+
 use Text::ParseWords;
 use Data::Dumper ();
 use Config;
@@ -19,16 +22,7 @@ use constant X_OK => 4;   # git-upload-archive
 use constant A_OK => 8;   # append ONLY (subset of W_OK)
 use constant S_OK => 16;  # clobber ok
 
-print STDERR "--- ENV DUMP (shell before) ---\n";
-print STDERR Data::Dumper->new([\%ENV])->Dump;
-
-POSIX::setlocale(&POSIX::LC_ALL, "");
-if (!exists $ENV{'LANGUAGE'} && exists $ENV{'LANG'}) {
-	$ENV{'LANGUAGE'} = $ENV{'LANG'};
-}
-
-print STDERR "--- ENV DUMP (shell after) ---\n";
-print STDERR Data::Dumper->new([\%ENV])->Dump;
+use I18N::Langinfo qw(langinfo CODESET);
 
 sub LOG {
 	my (undef, $file, $line) = caller;
@@ -43,7 +37,7 @@ sub LOG {
 	print $LOG @mesg, "\n" or die "log error: $!\n";
 	flock($LOG, LOCK_UN) or die "log error: $!\n";
 	close $LOG or die "log error: $!\n";
-};
+}
 
 sub stringify
 {
@@ -51,6 +45,36 @@ sub stringify
 		->Terse(1)->Indent(0)->Useqq(1)->Dump);
 	wantarray ? @ret : $ret[0];
 }
+
+BEGIN {
+	$SIG{'__DIE__'} = sub {
+		# Mask all conceivable errnos
+		$! = 0;
+		$? = 0;
+		CORE::die(@_);
+	};
+
+	foreach my $locale_var (qw(LANG LANGUAGE LC_ALL)) {
+		exists $ENV{$locale_var} or $ENV{$locale_var} = 'C.UTF-8';
+	}
+	POSIX::setlocale(&POSIX::LC_ALL, "");
+
+	my $locale_charset = langinfo(CODESET);
+	my $bits = eval { encode(
+		$locale_charset, <<UNICODE,
+Hello world 你好世界
+UNICODE
+		&Encode::FB_CROAK | &Encode::LEAVE_SRC,
+	) } or do {
+		LOG "Encode::encode croaked for encoding $locale_charset: $@";
+		print STDERR "E: bad locale encoding: $locale_charset\n";
+		exit(1);
+	};
+
+	LOG "Test message with $locale_charset: ", stringify ($bits);
+}
+
+use open qw(:std :locale);
 
 sub DIE_DIE_DIE
 {
@@ -68,15 +92,6 @@ sub addr_port
 		push @nice, "$addr:$port";
 	}
 	wantarray ? @nice : $nice[0];
-}
-
-BEGIN {
-	$SIG{'__DIE__'} = sub {
-		# Mask all conceivable errnos
-		$! = 0;
-		$? = 0;
-		CORE::die(@_);
-	};
 }
 
 my $peer_info = '???';
@@ -107,14 +122,14 @@ sub exec_please
 			($? & 127 ? do {
 				my @sig_name = split ' ', $Config{'sig_name'};
 				my $sig_name = $sig_name[$? & 127];
-				$sig_name ? " SIG$signame" : " signal " . $? & 127;
+				$sig_name ? " SIG$sig_name" : " signal " . $? & 127;
 			} : ""),
 			($? & 128 ? " (core dumped)" : "");
 		POSIX::raise($? & 127) if $? & 127;
 		exit $code;
 	}
 	else {
-		close $chld_reader;
+		close $stat_reader;
 		eval {
 			my $flags = fcntl($stat_writer, F_GETFD, 0)
 				or die "fcntl GETFD failed: $!\n";
@@ -518,7 +533,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	exec_please($exe, $prog, @words);
 }
 else {
-	LOG "from $peer_info: BUG (how did command $word[0] make it here?)";
+	LOG "from $peer_info: BUG (how did command $words[0] make it here?)";
 	DIE_DIE_DIE;
 }
 
@@ -636,7 +651,7 @@ eval {
 	my $chld;
 	if ($] < 5.006) {
 		require Symbol;
-		$chld = Symbol::gensym;
+		$chld = Symbol::gensym();
 	}
 	open $chld, '-|', $exe, @_ or die "$exe: fork error: $!\n";
 	{

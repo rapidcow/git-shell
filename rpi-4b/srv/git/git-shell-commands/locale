@@ -3,10 +3,4 @@ if [ $# -ne 0 ]; then
 	echo >&2 "error: Sorry, but $0 with arguments is not implemented"
 	exit 1
 fi
-[[ -v GIT_PROTOCOL ]] && declare -p GIT_PROTOCOL
-# provisionally dump debug log to logged-in users (me) :x
-if [[ -n $REMOTE_USER ]] && [[ $REMOTE_USER != ANONYMOUS ]]; then
-	locale && echo "--- ENV DUMP ---" && env
-else
-	exec locale
-fi
+exec locale
