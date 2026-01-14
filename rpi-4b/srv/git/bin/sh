@@ -19,12 +19,15 @@ use constant X_OK => 4;   # git-upload-archive
 use constant A_OK => 8;   # append ONLY (subset of W_OK)
 use constant S_OK => 16;  # clobber ok
 
+print STDERR "--- ENV DUMP (shell before) ---\n";
+print STDERR Data::Dumper->new([\%ENV])->Dump;
+
 POSIX::setlocale(&POSIX::LC_ALL, "");
 if (!exists $ENV{'LANGUAGE'} && exists $ENV{'LANG'}) {
 	$ENV{'LANGUAGE'} = $ENV{'LANG'};
 }
 
-print STDERR "--- ENV DUMP (shell) ---\n";
+print STDERR "--- ENV DUMP (shell after) ---\n";
 print STDERR Data::Dumper->new([\%ENV])->Dump;
 
 sub LOG {
