@@ -328,12 +328,19 @@ unless ($user_id) {
 
 my $native_name = eval { encode("locale", $user_name) };
 if (!defined $native_name) {
-	LOG "[$peer_info] cannot encode $user_name into locale encoding: $@";
+	LOG "[$peer_info] cannot encode name $user_name into locale encoding: $@";
+	DIE_DIE_DIE;
+}
+
+my $native_fullname = eval { encode("locale", $user_fullname) };
+if (!defined $native_fullname) {
+	# Unlikely?
+	LOG "[$peer_info] cannot encode fullname $user_fullname into locale encoding: $@";
 	DIE_DIE_DIE;
 }
 $ENV{'REMOTE_USER'} = $user_id;
 $ENV{'REMOTE_NAME'} = $native_name;
-$ENV{'REMOTE_IDENT'} = $user_fullname;
+$ENV{'REMOTE_IDENT'} = $native_fullname;
 
 my @other_ok = grep {
 	$_ ne 'no-interactive-login' &&
