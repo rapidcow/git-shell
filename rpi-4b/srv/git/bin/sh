@@ -28,7 +28,8 @@ sub LOG {
 	my (undef, $file, $line) = caller;
 	# In case we are blocked by flock
 	my @mesg = "[@{[scalar gmtime time]} $file:$line pid=$$] ";
-	push @mesg, @_;
+	# be lax, don't croak at this stage...
+	push @mesg, map { encode('utf8', $_) } @_;
 	chomp @mesg;
 	sysopen my $LOG, '/var/log/git/shell.log',
 		O_WRONLY | O_APPEND | O_CREAT,
@@ -325,10 +326,14 @@ unless ($user_id) {
 	DIE_DIE_DIE;
 }
 
+my $native_name = eval { encode("locale", $user_name) };
+if (!defined $native_name) {
+	LOG "[$peer_info] cannot encode $user_name into locale encoding: $@";
+	DIE_DIE_DIE;
+}
 $ENV{'REMOTE_USER'} = $user_id;
-$ENV{'REMOTE_NAME'} = $user_name;
+$ENV{'REMOTE_NAME'} = $native_name;
 $ENV{'REMOTE_IDENT'} = $user_fullname;
-
 
 my @other_ok = grep {
 	$_ ne 'no-interactive-login' &&
@@ -350,7 +355,7 @@ if (!@words) {
 	LOG "from $peer_info: exec (none)";
 	$" = "\n";
 	die <<EOM;
-Hello $user_name. You've successfully authenticated,
+Hello $native_name. You've successfully authenticated,
 but I do not provide interactive shell access. Please
 pass one of the following sanctioned commands instead:
 
