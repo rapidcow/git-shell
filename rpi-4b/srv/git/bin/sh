@@ -55,9 +55,11 @@ BEGIN {
 		CORE::die(@_);
 	};
 
-	foreach my $locale_var (qw(LANG LANGUAGE LC_ALL)) {
-		exists $ENV{$locale_var} or $ENV{$locale_var} = 'C.UTF-8';
+	if (!exists $ENV{'LANGUAGE'}) {
+		$ENV{'LANGUAGE'} = exists $ENV{'LANG'} ? $ENV{'LANG'} : 'C-UTF-8';
 	}
+	if (!exists $ENV{'LANG'}) { $ENV{'LANG'} = $ENV{'LANGUAGE'}; }
+	if (!exists $ENV{'LC_ALL'}) { $ENV{'LC_ALL'} = $ENV{'LANG'}; }
 	POSIX::setlocale(&POSIX::LC_ALL, "");
 
 	my $locale_charset = langinfo(CODESET);
