@@ -118,9 +118,14 @@ Call stack (most recent call last):
     timeout = 300
     t = 1
     while True:
-        if not os.path.exists(commit_lock):
+        try:
+            with open(commit_lock, 'x', encoding='us-ascii') as fp:
+                fp.write(f"{os.getpid()}\n")
+            logger.info('LOCK')
             released = True
             break
+        except FileExistsError:
+            pass
         if time.time() - wait_begin > timeout:
             break
         if 'signal' not in info:
@@ -178,11 +183,6 @@ Information about the child process:
             logger.debug('update-ref %s %r = %d', error_ref, blob_oid, status)
         # commit ref-update nonetheless
         return (start_tree, ref_tree, f"Update ref via {subject!r}: failed")
-
-    with open(commit_lock, 'w', encoding='us-ascii') as fp:
-        fp.write(f"{os.getpid()}\n")
-
-    logger.info('LOCK')
 
     try:
         # Reminder: git-annex may be unborn at this time,
