@@ -62,15 +62,21 @@ BEGIN {
 	if (!exists $ENV{'LC_ALL'}) { $ENV{'LC_ALL'} = $ENV{'LANG'}; }
 	POSIX::setlocale(&POSIX::LC_ALL, "");
 
-	my $locale_charset = langinfo(CODESET);
+	my $locale_codeset = langinfo(CODESET);
+	# Translation not needed yet?
+	my $locale_charset = $locale_codeset;
+	# Android Password Store uses ANSI_X3.4-1968, aka Ascii,
+	# so we cannot reliably tell the soundness of an encoding
+	# by encoding an arbitrary Unicode string.... i should
+	# have noticed that by now.
 	my $bits = eval { encode(
-		$locale_charset, <<UNICODE,
-Hello world 你好世界
-UNICODE
+		$locale_charset, 'Hello World',
 		&Encode::FB_CROAK | &Encode::LEAVE_SRC,
 	) } or do {
-		LOG "Encode::encode croaked for encoding $locale_charset: $@";
-		print STDERR "E: bad locale encoding: $locale_charset\n";
+		my $locale_chrinfo = $locale_charset eq $locale_codeset
+			? $locale_charset : "$locale_charset (from $locale_codeset)";
+		LOG "Encode::encode croaked for encoding $locale_chrinfo: $@";
+		print STDERR "E: bad locale encoding: $locale_chrinfo\n";
 		exit(1);
 	};
 
