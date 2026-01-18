@@ -56,7 +56,7 @@ BEGIN {
 	};
 
 	if (!exists $ENV{'LANGUAGE'}) {
-		$ENV{'LANGUAGE'} = exists $ENV{'LANG'} ? $ENV{'LANG'} : 'C-UTF-8';
+		$ENV{'LANGUAGE'} = exists $ENV{'LANG'} ? $ENV{'LANG'} : 'C.UTF-8';
 	}
 	if (!exists $ENV{'LANG'}) { $ENV{'LANG'} = $ENV{'LANGUAGE'}; }
 	if (!exists $ENV{'LC_ALL'}) { $ENV{'LC_ALL'} = $ENV{'LANG'}; }
