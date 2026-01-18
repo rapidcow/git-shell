@@ -575,11 +575,11 @@ sub check_directory
 			$dir = substr $dir, pos($dir);
 		}
 	}
+	$dir =~ s{^/?~([^/]*)}{length $1 ? "usr/$1" : "pub"}e;
 	if ($dir =~ m!^/!) {
 		LOG "from $peer_info: absolute path";
 		die "error: absolute path\n";
 	}
-	$dir =~ s{^~([^/]*)}{length $1 ? "usr/$1" : "pub"}e;
 	my @raw = split '/', $dir;
 	my @dir = ();
 	my $num = 0;
