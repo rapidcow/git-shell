@@ -567,15 +567,11 @@ sub check_directory
 		} else {
 			$name = $ENV{'USER'} || '';
 		}
-		if ($dir =~ m!^/?~([^/]*)/?!g) {
-			my $user = $1;
-			# We're intentionally not traversing other users'
-			# directories; even if they exist in /etc/passwd.
-			if (length $user && $user ne $name) {
-				LOG "from $peer_info: path expansion "
-					, "forbidden: ~$user";
-				die "error: will not expand ~$user\n";
-			}
+		# Git-annex thinks that i mean a ~user path
+		# when i write it that way? lmao fine. Just
+		# preserve it if we see that....
+		if ($dir =~ m!^/?~(/|$)!ng) {
+			# We are already home, so use that as a relative path.
 			$dir = substr $dir, pos($dir);
 		}
 	}
@@ -611,7 +607,12 @@ sub check_directory
 		++$num;
 	}
 	# XXX: this implies that server must run in a UTF-8 locale.
-	encode("UTF-8", join '/', @dir);
+	my $rawpath = join '/', @dir;
+	if (!length $rawpath) {
+		LOG "from $peer_info: empty path requested???\n";
+		die "error: empty directory path\n";
+	}
+	encode("UTF-8", $rawpath);
 }
 
 sub check_git_repository
