@@ -9,9 +9,21 @@ while [ $# -ne 0 ]; do
 		branch=$2
 		shift 2
 	;;
+	--descr=*)
+		descr="NAMED-${1#--descr=}"
+		shift
+	;;
 	--descr)
 		[ $# -ge 2 ] || { echo error: --descr missing an argument >&2; exit 1; }
 		descr="NAMED-$2"
+		shift 2
+	;;
+	--object-format=*)
+		opt="$opt --object-format=${1#--object-format=}"
+		shift
+	;;
+	--object-format)
+		opt="$opt --object-format=$2"
 		shift 2
 	;;
 	--)
@@ -34,7 +46,7 @@ pass `--descr ""' and I will be on my way.
 Or unset GIT_AUTHOR_NAME to make sure a meta-ref won't be created.
 LECTURE
 descr="${descr#NAMED-}"
-if [ "$branch" != master ]; then opt="-b $branch"; fi
+if [ "$branch" != master ]; then opt="$opt -b $branch"; fi
 ( set -x; git init --bare $opt --template=$HOME/template "$1"; )
 [ -n "$GIT_AUTHOR_NAME" ] || { cat <<\ADVICE >&2; exit; }
 Don't know who you are so I won't set-up a meta-ref.
