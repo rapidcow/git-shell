@@ -11,6 +11,13 @@
 # you must write the same name twice -- once with "/"
 # and once without.
 #
+# A leading slash pins the path to the root directory.
+#
+# For Git repositories turned non-bare, a second copy
+# of the tree might be nice; but if you prefer to leave
+# out the index (or cache, as it used to be called):
+#/index
+#
 # For Git-annex repositories, you might want this:
 #/annex/
 #
