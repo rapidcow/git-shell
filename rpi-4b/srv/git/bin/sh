@@ -102,7 +102,6 @@ sub addr_port
 		my ($addr, $port) = splice @_, 0, 2;
 		$addr =~ /:/ and $addr = "[$addr]";
 		my $host = try_dig_ptr($addr);
-		LOG "PTR RESOLVE $addr => @{[defined $host ? Data::Dumper->new([$host])->Terse(1)->Useqq(1)->Indent(0)->Dump : 'undef']}";
 		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
 	}
 	wantarray ? @nice : $nice[0];
@@ -145,8 +144,6 @@ BEGIN {
 		}
 	}
 }
-
-LOG "CANON_CASE map: ", Data::Dumper->new([\%CANON_CASE])->Terse(1)->Dump; 
 
 my $peer_info = '???';
 
