@@ -16,6 +16,9 @@ use Encode;
 use Encode::Locale;
 use File::Spec;
 
+use Socket qw(inet_aton inet_pton);
+use Socket qw(AF_INET AF_INET6);
+
 use constant R_OK => 1;   # git-upload-pack
 use constant W_OK => 2;   # git-receive-pack    (clobber not ok)
 use constant X_OK => 4;   # git-upload-archive
@@ -98,10 +101,52 @@ sub addr_port
 	while (@_) {
 		my ($addr, $port) = splice @_, 0, 2;
 		$addr =~ /:/ and $addr = "[$addr]";
-		push @nice, "$addr:$port";
+		my $host = try_dig_ptr($addr);
+		LOG "PTR RESOLVE $addr => @{[defined $host ? Data::Dumper->new([$host])->Terse(1)->Useqq(1)->Indent(0)->Dump : 'undef']}";
+		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
 	}
 	wantarray ? @nice : $nice[0];
 }
+
+my %CANON_CASE;
+
+sub try_dig_ptr
+{
+	my $addr = shift;
+	my $in_addr;
+	my $family;
+	# Try IPv4 first
+	if ($in_addr = inet_aton($addr)) {
+		$family = AF_INET;
+	}
+	# IPv6?
+	elsif ($in_addr = inet_pton(AF_INET6, $addr)) {
+		$family = AF_INET6;
+	}
+	return unless defined $family;
+	my $host = gethostbyaddr($in_addr, $family);
+	return unless defined $host;
+	exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
+}
+
+BEGIN {
+	foreach my $well_known (qw(
+		RCs-T480s RCs-T480 RCs-MacBook-Pro
+		RCs-iPhone RCs-iPad RCs-Tab-S7
+		Pixel-9-Pro cooper rpi-4b rpi-02w
+	)) {
+		foreach my $zone (qw(
+			.tail832f26.ts.net
+			.tails.ethan.yizz.me
+			.local
+		)) {
+			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
+			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
+		}
+	}
+}
+
+LOG "CANON_CASE map: ", Data::Dumper->new([\%CANON_CASE])->Terse(1)->Dump; 
 
 my $peer_info = '???';
 
