@@ -22,13 +22,13 @@ int main(int argc, char *argv[])
 		switch (opt) {
 		case 'h':
 			printf(ID_USAGE, argv[0]);
-			puts("\n"
+			fputs("\n"
 			     "By default an email address is printed.  Either one of\n"
 			     "these mutually exclusive flags can alter this behavior:\n"
 			     "\n"
 			     "-n = name\n"
-			     "-F = name <email> (suitable for Git commits)\n"
-			     );
+			     "-F = name <email> (suitable for Git commits)\n",
+			     stdout);
 			exit(EXIT_SUCCESS);
 			break;
 		case 'n':
