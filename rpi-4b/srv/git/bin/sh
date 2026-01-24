@@ -132,7 +132,7 @@ BEGIN {
 	foreach my $well_known (qw(
 		RCs-T480s RCs-T480 RCs-MacBook-Pro
 		RCs-iPhone RCs-iPad RCs-Tab-S7
-		Pixel-9-Pro cooper rpi-4b rpi-02w
+		Pixel-9-Pro cooper RPi-4B RPi-02w
 	)) {
 		foreach my $zone (qw(
 			.tail832f26.ts.net
