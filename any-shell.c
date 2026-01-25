@@ -53,7 +53,7 @@ exec_once (char const *cmdline)
 		exit(EXIT_SUCCESS);
 	}
 	if (!strcmp(cmdline, "git version")) {
-		execl("/usr/bin/git", "version", (char *)NULL);
+		execl("/usr/bin/git", "git", "version", (char *)NULL);
 		dief("execl /usr/bin/git: %s\n", strerror(errno));
 	}
 	if (
@@ -82,7 +82,7 @@ exec_once (char const *cmdline)
 	) {
 		dief("setenv: %s\n", strerror(errno));
 	}
-	execl("/usr/bin/ssh", "-oStrictHostKeyChecking=yes", "-T", "git@localhost", cmdline, (char *)NULL);
+	execl("/usr/bin/ssh", "ssh", "-oStrictHostKeyChecking=yes", "-T", "git@localhost", cmdline, (char *)NULL);
 	dief("execl /usr/bin/ssh: %s\n", strerror(errno));
 }
 
