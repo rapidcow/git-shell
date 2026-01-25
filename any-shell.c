@@ -52,8 +52,11 @@ exec_once (char const *cmdline)
 		);
 		exit(EXIT_SUCCESS);
 	}
+	if (strcmp(cmdline, "git version")) {
+		execl("/usr/bin/git", "version", (char *)NULL);
+		dief("execl /usr/bin/git: %s\n", strerror(errno));
+	}
 	if (
-		strcmp(cmdline, "git version") &&
 		strncmp(cmdline, "git-upload-pack ", 16) && strncmp(cmdline, "git upload-pack ", 16) &&
 		strncmp(cmdline, "git-receive-pack ", 17) && strncmp(cmdline, "git-receive-pack ", 17) &&
 		strncmp(cmdline, "git-upload-archive ", 18) && strncmp(cmdline, "git upload-archive ", 18)
@@ -80,7 +83,7 @@ exec_once (char const *cmdline)
 		dief("setenv: %s\n", strerror(errno));
 	}
 	execl("/usr/bin/ssh", "-oStrictHostKeyChecking=yes", "-T", "git@localhost", cmdline, (char *)NULL);
-	dief("execl: %s\n", strerror(errno));
+	dief("execl /usr/bin/ssh: %s\n", strerror(errno));
 }
 
 int
