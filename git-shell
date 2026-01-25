@@ -282,7 +282,7 @@ eval {
 	open my $keys, '<', '.ssh/authorized_keys';
 KEY:
 	while (<$keys>) {
-		chomp;  s/^\s+|\s+$/;
+		chomp;  s/^\s+|\s+$//;
 		next if /^$/ || /^#/;   # blank lines or comments
 
 		my $line = stringify($_);

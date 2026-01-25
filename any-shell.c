@@ -52,7 +52,7 @@ exec_once (char const *cmdline)
 		);
 		exit(EXIT_SUCCESS);
 	}
-	if (strcmp(cmdline, "git version")) {
+	if (!strcmp(cmdline, "git version")) {
 		execl("/usr/bin/git", "version", (char *)NULL);
 		dief("execl /usr/bin/git: %s\n", strerror(errno));
 	}
