@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+sudo install -m 755 any-shell /usr/local/bin/
+sudo install -m 755 git-shell /usr/local/bin/
