@@ -101,48 +101,9 @@ sub addr_port
 	while (@_) {
 		my ($addr, $port) = splice @_, 0, 2;
 		$addr =~ /:/ and $addr = "[$addr]";
-		my $host = try_dig_ptr($addr);
-		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
+		push @nice, "$addr:$port";
 	}
 	wantarray ? @nice : $nice[0];
-}
-
-my %CANON_CASE;
-
-sub try_dig_ptr
-{
-	my $addr = shift;
-	my $in_addr;
-	my $family;
-	# Try IPv4 first
-	if ($in_addr = inet_aton($addr)) {
-		$family = AF_INET;
-	}
-	# IPv6?
-	elsif ($in_addr = inet_pton(AF_INET6, $addr)) {
-		$family = AF_INET6;
-	}
-	return unless defined $family;
-	my $host = gethostbyaddr($in_addr, $family);
-	return unless defined $host;
-	exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
-}
-
-BEGIN {
-	foreach my $well_known (qw(
-		RCs-T480s RCs-T480 RCs-MacBook-Pro
-		RCs-iPhone RCs-iPad RCs-Tab-S7
-		Pixel-9-Pro cooper RPi-4B RPi-02w
-	)) {
-		foreach my $zone (qw(
-			.tail832f26.ts.net
-			.tails.ethan.yizz.me
-			.local
-		)) {
-			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
-			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
-		}
-	}
 }
 
 my $peer_info = '???';
