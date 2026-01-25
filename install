@@ -5,5 +5,4 @@ make -C git-shell-commands id
 install -m 755 any-shell /usr/local/bin/
 install -m 755 git-shell /usr/local/bin/
 install -m 755 store-meta /usr/local/bin/
-rsync -aPz --chown git:git bin /srv/git/
-rsync -aPzn --chown git:git git-shell-commands /srv/git/ -f '- Makefile' -f '- *.c'
+rsync -aPzn --chown git:git bin template git-shell-commands /srv/git/ -f '- Makefile' -f '- *.c'
