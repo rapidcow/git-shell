@@ -1,5 +1,5 @@
 CFLAGS=	-Wall -Werror -Wpedantic
-prog=	gauth shell
+prog=	gauth shell any-shell
 intl=	po/zh_CN.mo
 
 all: ${prog} ${intl}
