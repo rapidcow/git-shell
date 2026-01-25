@@ -115,7 +115,7 @@ push @message, join "\n", (
 	"deleted:", delta @delete
 ) if @delete;
 
-exec $Bin, '-s', map (( -m => $_ ), @message),
+exec $Bin, '-s', '-u', map (( -m => $_ ), @message),
 	@trailer ? ( -m => join ("\n", @trailer) ) : (),
 	'.' => $Ref;
 die "exec error: $!\n";

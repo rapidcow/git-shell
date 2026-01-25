@@ -56,4 +56,4 @@ If this was not your intent, export GIT_AUTHOR_NAME.
 Undo this operation with `rm -r !$'.
 ADVICE
 [ -n "$descr" ] && printf '%s\n' "$descr" | ( set -x; tee "$1"/description; ) | sed s/^/'tee> '/ >&2
-( set -x; store-meta -m 'init public meta-ref' "$1" refs/info/rdk-self; )
+( set -x; store-meta -u -m 'init public meta-ref' "$1" refs/info/rdk-self; )

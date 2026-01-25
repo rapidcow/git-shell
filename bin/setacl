@@ -46,4 +46,4 @@ fi
 
 # This is going to be a full snapshot; node mode/time will
 # not be abbreviated...
-store-meta -m "$(sed 1d "$MESG")" "$GIT_DIR" refs/info/rdk-self
+store-meta -u -m "$(sed 1d "$MESG")" "$GIT_DIR" refs/info/rdk-self
