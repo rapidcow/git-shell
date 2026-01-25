@@ -5,12 +5,12 @@
 [ $# -ge 3 ] || { echo "usage: $0 directory USER PERM ..." >&2; exit 1; }
 export GIT_DIR=$1
 shift
-if git rev-parse --quiet --verify refs/info/rpi-self >/dev/null; then
+if git rev-parse --quiet --verify refs/info/rdk-self >/dev/null; then
 	audit=1
 else
 	audit=2
 	# auditing is not enabled for this?
-	echo "note: refs/info/rpi-self not found." >&2
+	echo "note: refs/info/rdk-self not found." >&2
 	echo "note: I will not update with any message then." >&2
 	exit 1
 fi
@@ -46,4 +46,4 @@ fi
 
 # This is going to be a full snapshot; node mode/time will
 # not be abbreviated...
-store-meta -m "$(sed 1d "$MESG")" "$GIT_DIR" refs/info/rpi-self
+store-meta -m "$(sed 1d "$MESG")" "$GIT_DIR" refs/info/rdk-self
