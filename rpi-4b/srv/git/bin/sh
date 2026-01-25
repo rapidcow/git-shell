@@ -103,6 +103,7 @@ sub addr_port
 		$addr =~ /:/ and $addr = "[$addr]";
 		my $host = try_dig_ptr($addr) || use_common_sense($addr);
 		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
+		LOG "RESOLV ($addr, $port) => $nice[-1]";
 	}
 	wantarray ? @nice : $nice[0];
 }
