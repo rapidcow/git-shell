@@ -1,0 +1,59 @@
+#!/bin/sh
+opt=
+branch=master
+descr=UNNAMED
+while [ $# -ne 0 ]; do
+	case "$1" in
+	-b)
+		[ $# -ge 2 ] || { echo error: -b missing an argument >&2; exit 1; }
+		branch=$2
+		shift 2
+	;;
+	--descr=*)
+		descr="NAMED-${1#--descr=}"
+		shift
+	;;
+	--descr)
+		[ $# -ge 2 ] || { echo error: --descr missing an argument >&2; exit 1; }
+		descr="NAMED-$2"
+		shift 2
+	;;
+	--object-format=*)
+		opt="$opt --object-format=${1#--object-format=}"
+		shift
+	;;
+	--object-format)
+		opt="$opt --object-format=$2"
+		shift 2
+	;;
+	--)
+		break
+		shift
+	;;
+	*)
+		break
+	;;
+	esac
+done
+[ $# -ge 1 ] || { echo usage: "init [-b MASTER] [--descr TEXT] <directory>" >&2; exit 1; }
+[ -z "$GIT_AUTHOR_NAME" ] || [ "$descr" != UNNAMED ] || { cat <<\LECTURE >&2; exit 1; }
+error: You have not provided a --descr, yet it appears that I need
+to initialize the meta-ref.
+
+If you are absolutely certain you do not care to add a description,
+pass `--descr ""' and I will be on my way.
+
+Or unset GIT_AUTHOR_NAME to make sure a meta-ref won't be created.
+LECTURE
+descr="${descr#NAMED-}"
+if [ "$branch" != master ]; then opt="$opt -b $branch"; fi
+( set -x; git init --bare $opt --template=$HOME/template "$1"; )
+[ -n "$GIT_AUTHOR_NAME" ] || { cat <<\ADVICE >&2; exit; }
+Don't know who you are so I won't set-up a meta-ref.
+
+If this was not your intent, export GIT_AUTHOR_NAME.
+
+Undo this operation with `rm -r !$'.
+ADVICE
+[ -n "$descr" ] && printf '%s\n' "$descr" | ( set -x; tee "$1"/description; ) | sed s/^/'tee> '/ >&2
+( set -x; store-meta -m 'init RPi meta-ref' "$1" refs/info/rpi-self; )

@@ -1,0 +1,30 @@
+#!/bin/sh
+# NOTE: need git version 2.46.0 or newer, because this
+# depends on git config subcommands being implemented
+# (specifically 'ps/config-subcommands', v2.46.0~169,
+# in <cover.1709724089.git.ps@pks.im>).
+
+die () {
+	printf '%s\n' "$*"
+	exit 64  # EX_USAGE
+}
+
+[ $# -ge 1 ] || die "too few arguments"
+[ $# -le 2 ] || die "too many arguments"
+
+GIT_DIR=$1
+shift
+
+export GIT_DIR
+
+Gish_GetAcl ()
+{
+	user="$1"
+	if [ "$user" != DEFAULT ]; then
+		git config get shell."$user".permission &&
+		return
+	fi
+	GIT_DIR="$dir" git config shell.permission
+}
+
+Gish_GetAcl "${1:-$REMOTE_USER}"
