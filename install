@@ -1,5 +1,5 @@
 #!/bin/sh
-set -e
+set -e -x
 sudo install -m 755 any-shell /usr/local/bin/
 sudo install -m 755 git-shell /usr/local/bin/
 sudo install -m 755 store-meta /usr/local/bin/
