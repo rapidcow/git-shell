@@ -78,9 +78,14 @@ foreach (<STDIN>) {
 	# show our work to git client
 	chomp;
 	my ($oval, $nval, $ref) = split / /;
-	if ($ref =~ m!^refs/info/!) {
+	if ($ref =~ m!^refs/(info|swap)/!n) {
 		# store-meta won't index it; we probably
 		# shouldn't report its status change, either
+		#
+		# swap as in "swap memory"; store-meta would
+		# see it, but we wouldn't take note of it --
+		# should be done discreetly as a means to
+		# transport objects and nothing more... ;)
 		next;
 	}
 	my $sign = ($oval !~ /[^0]/) - ($nval !~ /[^0]/);
