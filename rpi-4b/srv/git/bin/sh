@@ -101,7 +101,7 @@ sub addr_port
 	my @nice;
 	while (@_) {
 		my ($addr, $port) = splice @_, 0, 2;
-		my $host = try_dig_ptr($addr);
+		my $host = rDNS($addr);
 		$addr =~ /:/ and $addr = "[$addr]";
 		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
 	}
@@ -109,10 +109,12 @@ sub addr_port
 }
 
 my %CANON_CASE;
+my %RDNS_CACHE;
 
-sub try_dig_ptr
+sub rDNS
 {
 	my $addr = shift;
+	exists $RDNS_CACHE{$addr} and return $RDNS_CACHE{$addr};
 	my $in_addr;
 	my $family;
 	# Try IPv4 first
@@ -126,7 +128,7 @@ sub try_dig_ptr
 	return unless defined $family;
 	my $host = MY_gethostbyaddr($in_addr, $family);
 	return unless defined $host;
-	exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
+	$RDNS_CACHE{$addr} = exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
 }
 
 our $dns = Net::DNS::Resolver->new(
@@ -137,30 +139,29 @@ our $dns = Net::DNS::Resolver->new(
 sub MY_gethostbyaddr
 {
 	my $rev = &ARPArev;
-	LOG "CHECK: <<>> DiG <<>> PTR ", stringify($rev);
+	#LOG "<<>> DiG <<>> PTR ", stringify($rev);
 	my ($PTR) = Net::DNS::rr($dns, $rev, "PTR", "IN");
 	return unless $PTR;
 	my $name = $PTR->ptrdname;
-	LOG "RESOLVED! it's ", stringify($name);
+	#LOG "RESOLVED! it's ", stringify($name);
 
 	# Ensure forward DNS matches the reverse
 	my ($in_addr, $family) = @_;
 	if ($family == AF_INET) {
 		my ($A) = Net::DNS::rr($dns, $name, "A", "IN");
-		LOG "CHECK: is there an A record?";
+		#LOG "CHECK: is there an A record?";
 		return unless $A;
 		# $A is a Net::DNS::RR:A object
-		LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
+		#LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
 		return unless inet_aton($A->address) == $in_addr;
-		LOG stringify($name), "is OK";
 		return $name;
 	}
 	if ($family == AF_INET6) {
 		my ($A) = Net::DNS::rr($dns, $name, "AAAA", "IN");
-		LOG "CHECK: is there a quad-A record?";
+		#LOG "CHECK: is there a quad-A record?";
 		return unless $A;
 		# $A is a Net::DNS::RR:AAAA object
-		LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
+		#LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
 		return unless inet_pton(AF_INET6, $A->address) == $in_addr;
 		LOG stringify($name), "is OK";
 		return $name;
@@ -183,7 +184,7 @@ sub ARPArev
 	}
 	if ($family == AF_INET6) {
 		return join ".", (reverse split //,
-			unpack("H64", $in_addr) =~ y/A-F/a-f/r,
+			unpack("H32", $in_addr) =~ y/A-F/a-f/r,
 		), "ip6.arpa.";
 	}
 	die "BUG: ARPArev: family neither AF_INET nor AF_INET6\n";
@@ -277,9 +278,20 @@ my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
 	}
 	@nextion;
 };
-$ENV{'SSH_CONNECTION_FROM'} = addr_port($peer_addr, $peer_port);
+# XXX: we should probably just rename this guy to PEER
+$ENV{'SSH_CONNECTION_FROM'}
+	= $ENV{'SSH_CONNECTION_PEER'}
+	= addr_port($peer_addr, $peer_port);
 $ENV{'SSH_CONNECTION_HOST'} = addr_port($host_addr, $host_port);
-$peer_info = "$ENV{SSH_CONNECTION_FROM} => $ENV{SSH_CONNECTION_HOST}";
+$ENV{'SSH_CONNECTION_PEERADDR'} = $peer_addr;
+my $peer_name = rDNS($peer_addr);
+$ENV{'SSH_CONNECTION_PEERNAME'} = $peer_name if defined $peer_name;
+$ENV{'SSH_CONNECTION_PEERPORT'} = $peer_port;
+$ENV{'SSH_CONNECTION_HOSTADDR'} = $host_addr;
+my $host_name = rDNS($host_addr);
+$ENV{'SSH_CONNECTION_HOSTNAME'} = $host_name if defined $host_name;
+$ENV{'SSH_CONNECTION_HOSTPORT'} = $host_port;
+$peer_info = "$ENV{SSH_CONNECTION_PEER} => $ENV{SSH_CONNECTION_HOST}";
 
 if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
 	my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
