@@ -101,7 +101,8 @@ sub addr_port
 	my @nice;
 	while (@_) {
 		my ($addr, $port) = splice @_, 0, 2;
-		my $host = try_dig_ptr($addr) || use_common_sense($addr);
+		LOG "iRETURN ", stringify($addr), " for ", $port,
+		my $host = try_dig_ptr($addr);
 		$addr =~ /:/ and $addr = "[$addr]";
 		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
 	}
@@ -197,19 +198,6 @@ BEGIN {
 			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
 		}
 	}
-}
-
-sub use_common_sense
-{
-	my $addr = shift;
-	# XXX: reverse DNS zone???
-	if ($addr eq '100.114.49.104' || $addr eq 'fd7a:115c:a1e0::ca01:318d') {
-		return 'debian-s-1vcpu-1gb-sfo3-01.tailf2f0b0.ts.net';
-	}
-	if ($addr eq '100.76.115.105' || $addr eq 'fd7a:115c:a1e0::4901:7399') {
-		return 'ubuntu-s-1vcpu-1gb-nyc3-01.tailf2f0b0.ts.net';
-	}
-	return;
 }
 
 my $peer_info = '???';
