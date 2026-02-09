@@ -123,7 +123,7 @@ sub try_dig_ptr
 	elsif ($in_addr = inet_pton(AF_INET6, $addr)) {
 		$family = AF_INET6;
 	}
-	LOG "DIG PTR ", stringify($addr), " => family ", stringify($family),
+	LOG "DIG PTR ", stringify($addr), " => family ", stringify($family);
 	return unless defined $family;
 	my $host = MY_gethostbyaddr($in_addr, $family);
 	return unless defined $host;
