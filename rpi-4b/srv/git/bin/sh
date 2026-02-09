@@ -137,8 +137,8 @@ our $dns = Net::DNS::Resolver->new(
 sub MY_gethostbyaddr
 {
 	my $rev = &ARPArev;
+	LOG "CHECK: <<>> DiG <<>> PTR ", stringify($rev);
 	my ($PTR) = Net::DNS::rr($dns, $rev, "PTR", "IN");
-	LOG "CHECK: is there a PTR record?";
 	return unless $PTR;
 	my $name = $PTR->ptrdname;
 	LOG "RESOLVED! it's ", stringify($name);
