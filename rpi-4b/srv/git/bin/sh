@@ -127,6 +127,7 @@ sub rDNS
 	}
 	return unless defined $family;
 	my $host = MY_gethostbyaddr($in_addr, $family);
+	defined $host or $host = gethostbyaddr($in_addr, $family);
 	return unless defined $host;
 	$RDNS_CACHE{$addr} = exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
 }
