@@ -179,14 +179,12 @@ sub ARPArev
 	if ($family == AF_INET) {
 		return join ".", (reverse map {
 			$_; ### sprintf("%d", $_);
-		} unpack('n4', $in_addr)), "in-addr.arpa.";
+		} unpack('C4', $in_addr)), "in-addr.arpa.";
 	}
 	if ($family == AF_INET6) {
-		return join ".", (reverse map {
-			my $lo =   $_ & 0x0f       ;
-			my $hi = ( $_ & 0xf0 ) >> 4;
-			map { sprintf("%x", $_) } ($lo, $hi);
-		} unpack('n8', $in_addr)), "ip6.arpa.";
+		return join ".", (reverse split //,
+			unpack("H64", $in_addr) =~ y/A-F/a-f/r,
+		), "ip6.arpa.";
 	}
 	die "BUG: ARPArev: family neither AF_INET nor AF_INET6\n";
 }
