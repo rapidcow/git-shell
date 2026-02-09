@@ -101,7 +101,6 @@ sub addr_port
 	my @nice;
 	while (@_) {
 		my ($addr, $port) = splice @_, 0, 2;
-		LOG "iRETURN ", stringify($addr), " for ", $port,
 		my $host = try_dig_ptr($addr);
 		$addr =~ /:/ and $addr = "[$addr]";
 		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
@@ -124,6 +123,7 @@ sub try_dig_ptr
 	elsif ($in_addr = inet_pton(AF_INET6, $addr)) {
 		$family = AF_INET6;
 	}
+	LOG "DIG PTR ", stringify($addr), " => family ", stringify($family),
 	return unless defined $family;
 	my $host = MY_gethostbyaddr($in_addr, $family);
 	return unless defined $host;
