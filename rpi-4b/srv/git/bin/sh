@@ -123,7 +123,6 @@ sub try_dig_ptr
 	elsif ($in_addr = inet_pton(AF_INET6, $addr)) {
 		$family = AF_INET6;
 	}
-	LOG "DIG PTR ", stringify($addr), " => family ", stringify($family);
 	return unless defined $family;
 	my $host = MY_gethostbyaddr($in_addr, $family);
 	return unless defined $host;
@@ -139,23 +138,31 @@ sub MY_gethostbyaddr
 {
 	my $rev = &ARPArev;
 	my ($PTR) = Net::DNS::rr($dns, $rev, "PTR", "IN");
+	LOG "CHECK: is there a PTR record?";
 	return unless $PTR;
 	my $name = $PTR->ptrdname;
+	LOG "RESOLVED! it's ", stringify($name);
 
 	# Ensure forward DNS matches the reverse
 	my ($in_addr, $family) = @_;
 	if ($family == AF_INET) {
 		my ($A) = Net::DNS::rr($dns, $name, "A", "IN");
+		LOG "CHECK: is there an A record?";
 		return unless $A;
 		# $A is a Net::DNS::RR:A object
+		LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
 		return unless inet_aton($A->address) == $in_addr;
+		LOG stringify($name), "is OK";
 		return $name;
 	}
 	if ($family == AF_INET6) {
 		my ($A) = Net::DNS::rr($dns, $name, "AAAA", "IN");
+		LOG "CHECK: is there a quad-A record?";
 		return unless $A;
 		# $A is a Net::DNS::RR:AAAA object
+		LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
 		return unless inet_pton(AF_INET6, $A->address) == $in_addr;
+		LOG stringify($name), "is OK";
 		return $name;
 	}
 	die "BUG: MY_gethostbyaddr: family neither AF_INET nor AF_INET6\n";
