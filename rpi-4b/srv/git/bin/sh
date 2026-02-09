@@ -18,6 +18,7 @@ use File::Spec;
 
 use Socket qw(inet_aton inet_pton);
 use Socket qw(AF_INET AF_INET6);
+use Net::DNS ();
 
 use constant R_OK => 1;   # git-upload-pack
 use constant W_OK => 2;   # git-receive-pack    (clobber not ok)
@@ -123,9 +124,63 @@ sub try_dig_ptr
 		$family = AF_INET6;
 	}
 	return unless defined $family;
-	my $host = gethostbyaddr($in_addr, $family);
+	my $host = MY_gethostbyaddr($in_addr, $family);
 	return unless defined $host;
 	exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
+}
+
+our $dns = Net::DNS::Resolver->new(
+	nameservers => [ "rpi-4b.tails.endfind.me", "100.100.100.100" ],
+	recurse => 0,
+);
+
+sub MY_gethostbyaddr
+{
+	my $rev = &ARPArev;
+	my ($PTR) = Net::DNS::rr($dns, $rev, "PTR", "IN");
+	return unless $PTR;
+	my $name = $PTR->ptrdname;
+
+	# Ensure forward DNS matches the reverse
+	my ($in_addr, $family) = @_;
+	if ($family == AF_INET) {
+		my ($A) = Net::DNS::rr($dns, $name, "A", "IN");
+		return unless $A;
+		# $A is a Net::DNS::RR:A object
+		return unless inet_aton($A->address) == $in_addr;
+		return $name;
+	}
+	if ($family == AF_INET6) {
+		my ($A) = Net::DNS::rr($dns, $name, "AAAA", "IN");
+		return unless $A;
+		# $A is a Net::DNS::RR:AAAA object
+		return unless inet_pton(AF_INET6, $A->address) == $in_addr;
+		return $name;
+	}
+	die "BUG: MY_gethostbyaddr: family neither AF_INET nor AF_INET6\n";
+}
+
+# There is Net::IP->reverse_ip which is comforting
+# ... but then the data format is kinda cursed
+# (I mean binip? that produces a BIT STRING?)
+# Naming was based on Anubis's arpaReverseIP expression
+# https://anubis.techaro.lol/docs/admin/configuration/expressions/#arpareverseip
+sub ARPArev
+{
+	my ($in_addr, $family) = @_;
+	if ($family == AF_INET) {
+		return join ".", (reverse map {
+			$_; ### sprintf("%d", $_);
+		} unpack('n4', $in_addr)), "in-addr.arpa.";
+	}
+	if ($family == AF_INET6) {
+		return join ".", (reverse map {
+			my $lo =   $_ & 0x0f       ;
+			my $hi = ( $_ & 0xf0 ) >> 4;
+			map { sprintf("%x", $_) } ($lo, $hi);
+		} unpack('n8', $in_addr)), "ip6.arpa.";
+	}
+	die "BUG: ARPArev: family neither AF_INET nor AF_INET6\n";
 }
 
 BEGIN {
@@ -135,8 +190,7 @@ BEGIN {
 		Pixel-9-Pro cooper RPi-4B RPi-02w
 	)) {
 		foreach my $zone (qw(
-			.tail832f26.ts.net
-			.tails.ethan.yizz.me
+			.tails.endfind.me
 			.local
 		)) {
 			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
