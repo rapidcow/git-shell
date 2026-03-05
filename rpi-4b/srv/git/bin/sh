@@ -420,7 +420,7 @@ KEY:
 			# But nobody is naming themselves '', because git
 			# wouldn't allow it so i can't either :(
 			unless (defined $user_name && length $user_name) {
-				($user_name) = ($user_id =~ /^[^@]+/g);
+				($user_id, $user_name) = ($user_id =~ /<?(([^@]+)(?:@([^>]*))?)>?/);
 				$user_fullname = $user_id;
 			}
 			else {
