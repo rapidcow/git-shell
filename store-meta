@@ -46,7 +46,6 @@ GetOptions(
 	'exclude-from=s@' => \my @aliens,
 	'grep-tree=s' => \my $tfcode,
 	'grep-blob=s' => \my $bfcode,
-	'u|utc' => \my $utc,
 ) or usage(1);
 usage(0) if $help;
 1 <= @ARGV && @ARGV <= 3 or usage(1);
@@ -209,7 +208,6 @@ sub match_ign
 }
 
 my $gitaid = pipehead($me => qw(var GIT_AUTHOR_IDENT));
-$gitaid =~ s/ [+]0000$/ -0000/g if $utc;
 my @bigtree = hashent($me, '', $top);
 my (undef, undef, undef, $hash) = @bigtree;
 my @buf;
@@ -221,7 +219,6 @@ unless ($nosum) {
 	}
 }
 my $gitcid = pipehead($me => qw(var GIT_COMMITTER_IDENT));
-$gitcid =~ s/ [+]0000$/ -0000/g if $utc;
 my $commit = mkobj($me, 'commit', sub {
 	my $in = shift;
 	print $in "tree $hash\n";
