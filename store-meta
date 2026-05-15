@@ -46,6 +46,7 @@ GetOptions(
 	'exclude-from=s@' => \my @aliens,
 	'grep-tree=s' => \my $tfcode,
 	'grep-blob=s' => \my $bfcode,
+	'u|utc' => \my $utc,
 ) or usage(1);
 usage(0) if $help;
 1 <= @ARGV && @ARGV <= 3 or usage(1);
@@ -91,39 +92,31 @@ unless (@mesg) {
 }
 chomp @mesg;
 
-my $me = IPC::Unix->new(
-	exe => 'git',
-	env => {
-		  GIT_DIR => $repo,
-		( GIT_AUTHOR_NAME => 'utils/store-meta' )
-		  x! (exists $ENV{'GIT_AUTHOR_NAME'}),
-	},
-);
+my $me = IPC::Unix->new('git')->setenv( GIT_DIR => $repo );
 my $to = $target || $ENV{'STORE_META_REF'} || 'refs/info/self';
 $from ||= $to;
 
 HOOK:
 foreach my $try_me (qw( sm-hooks hooks )) {
 	my $pre_update = File::Spec->catfile(
-		$me->{'env'}->{'GIT_DIR'}, $try_me, 'pre-update'
+		$me->{'setenv'}->{'GIT_DIR'}, $try_me, 'pre-update'
 	);
 	if (-f $pre_update && -x _) {
-		IPC::Unix->new(
-			exe => File::Spec->catfile($try_me, 'pre-update'),
-			cwd => $me->{'env'}->{'GIT_DIR'},
-			env => { GIT_DIR => undef },
-		)->run->ok;
+		IPC::Unix
+			->new( File::Spec->catfile($try_me, 'pre-update') )
+			->chdir( $me->{'setenv'}->{'GIT_DIR'} )
+			->unsetenv(qw( GIT_DIR ))
+			->spawn->close->wait->ok;
 		last HOOK;
 	}
 }
 
 my $parent = do {
-	my $chld = $me->pipe(
-		qw(rev-parse --quiet --verify) => $from,
-		{ no => [qw(STDIN)] }
-	);
-	my $head = readline $chld->{'stdout'};
-	my $exit = $chld->reap >> 8;
+	my $chld = $me->new
+		->set( qw(rev-parse --quiet --verify) => $from )
+		->dup( "<&-", ">|", my $stdout )->spawn;
+	my $head = readline $stdout;
+	my $exit = $chld->close->wait->error >> 8;
 	# fatal error (such as "not a git repository")
 	die "git died with exit status $exit; stopped" if $exit == 128;
 	chomp $head if $head;
@@ -208,6 +201,7 @@ sub match_ign
 }
 
 my $gitaid = pipehead($me => qw(var GIT_AUTHOR_IDENT));
+$gitaid =~ s/ [+]0000$/ -0000/g if $utc;
 my @bigtree = hashent($me, '', $top);
 my (undef, undef, undef, $hash) = @bigtree;
 my @buf;
@@ -219,6 +213,7 @@ unless ($nosum) {
 	}
 }
 my $gitcid = pipehead($me => qw(var GIT_COMMITTER_IDENT));
+$gitcid =~ s/ [+]0000$/ -0000/g if $utc;
 my $commit = mkobj($me, 'commit', sub {
 	my $in = shift;
 	print $in "tree $hash\n";
@@ -235,20 +230,20 @@ my $commit = mkobj($me, 'commit', sub {
 	}
 	close $in;
 });
-$me->run(qw( update-ref ), $to, $commit)->ok unless $nono;
+$me->set('update-ref', $to, $commit)->spawn->wait->ok unless $nono;
 print "update $commit $to\n" unless $quiet;
 
 HOOK:
 foreach my $try_me (qw( sm-hooks hooks )) {
 	my $post_update = File::Spec->catfile(
-		$me->{'env'}->{'GIT_DIR'}, $try_me, 'post-update'
+		$me->{'setenv'}->{'GIT_DIR'}, $try_me, 'post-update'
 	);
 	if (-f $post_update && -x _) {
-		IPC::Unix->new(
-			exe => File::Spec->catfile($try_me, 'post-update'),
-			cwd => $me->{'env'}->{'GIT_DIR'},
-			env => { GIT_DIR => undef },
-		)->run->ok;
+		IPC::Unix
+			->new( File::Spec->catfile($try_me, 'post-update') )
+			->chdir( $me->{'setenv'}->{'GIT_DIR'} )
+			->unsetenv(qw( GIT_DIR ))
+			->spawn->wait->ok;
 		last HOOK;
 	}
 }
@@ -260,8 +255,9 @@ sub hashent
 	my @stat = lstat $file_path or die "lstat $file_path: $!";
 	if (-d _) {
 		opendir(my $dh, $file_path) or die "opendir $file_path: $!";
-		my $chld = $me->pipe(qw(mktree -z));
-		my ($wtr, $rdr) = @$chld{qw(stdin stdout)};
+		my $chld = $me->new
+			->dup( "<|", my $wtr, ">|", my $rdr )
+			->set(qw(mktree -z))->spawn;
 		my $wrtln = sub {
 			#my ($mode, $type, $hash, $name) = @_;
 			local $/ = "\0";
@@ -347,14 +343,15 @@ sub hashent
 		}
 		close $wtr;
 		my $hash = <$rdr>;
-		$chld->ok;
+		$chld->close->wait->ok;
 		chomp $hash;
 
 		# The tree size is something "useful", i guess...
-		$chld = $me->call(qw(--literal-pathspecs cat-file -s) => $hash, { plz => ['STDERR'] });
-		$chld->{'stderr'}->close;  # swallowed by the void
-		my $size = $chld->{'stdout'}->getline;
-		if ($chld->ok) {
+		$chld = $me->new
+			->set(qw(--literal-pathspecs cat-file -s) => $hash)
+			->dup( ">|", my $stdout, "2>/dev/null" )->spawn;
+		my $size = $stdout->getline;
+		if (!$chld->close->wait->error) {
 			chomp $size;
 		} else {
 			$size = '-';
@@ -370,16 +367,18 @@ sub mkobj
 	local $/;
 	my ($me, $type, $file, $grep) = @_;
 	my $iscb = UNIVERSAL::isa($file, 'CODE');
-	my ($chld, $hash);
+	my ($chld, $cout, $hash);
 	my @HOBJ_ARGS = (qw(hash-object -w), '-t' => $type);
 	if ($iscb || $grep) {
-		$chld = $me->pipe(@HOBJ_ARGS, '--stdin');
+		$chld = $me->new
+			->set( @HOBJ_ARGS, '--stdin' )
+			->dup( "<|", my $cin, ">|", $cout )
+			->spawn;
 		if ($iscb) {
 			$/ = $LF;
-			$file->(@$chld{qw(stdin stdout)});
+			$file->($cin, $cout);
 		}
 		else {
-			my $cin = $chld->{'stdin'};
 			open my $fh, "<", $file or die "open $file: $!\n";
 			binmode $fh;
 			$/ = $LF;
@@ -389,23 +388,26 @@ sub mkobj
 			}
 			close $fh or warn "close $file: $!";
 		}
+		close $cin;
 	}
 	else {
-		$chld = $me->call(@HOBJ_ARGS, '--no-filters', '--', $file);
+		$chld = $me->new
+			->set( @HOBJ_ARGS, '--no-filters', '--', $file )
+			->dup( ">|", $cout )
+			->spawn;
 	}
 	$/ = "\n";
-	$chld->{'stdin'}->close;
-	$hash = $chld->{'stdout'}->getline;
-	$chld->ok;  chomp $hash;   $hash;
+	$hash = $cout->getline;
+	$chld->wait->ok;  chomp $hash;   $hash;
 }
 
 sub pipehead
 {
 	my $me = shift;
-	my $chld = $me->call(@_);
+	my $chld = $me->new->set(@_)->dup("</dev/null", ">|", my $stdout)->spawn;
 	local $/ = "\n";
-	my $line = $chld->{'stdout'}->getline;
-	$chld->{'stdout'}->close; $chld->ok;
+	my $line = $stdout->getline;
+	$stdout->close;  $chld->wait->ok;
 	chomp $line;
 	$line;
 }
@@ -443,9 +445,11 @@ sub forment
 	unless ($git_hash_wd) {
 		# Normally we can only use the empty tree as it always exists.
 		# Luckily, we have a tree!  So we can just use that instead.
-		my $chld = $me->call(qw(rev-parse --quiet --short --verify), $tree->[0]->[3]);
-		my $line = $chld->{'stdout'}->getline;
-		if ($chld->reap == 0) {
+		my $chld = $me->new
+			->set( qw(rev-parse --quiet --short --verify), $tree->[0]->[3] )
+			->dup( ">|", my $stdout )->spawn;
+		my $line = $stdout->getline;
+		if ($chld->close->wait->error == 0) {
 			chomp $line;
 			$git_hash_wd = length $line;
 		}
