@@ -1,0 +1,49 @@
+#!/bin/sh
+# This is perhaps one of the only commands that bypasses auditing.
+# USE WITH CARE.
+
+[ $# -ge 3 ] || { echo "usage: $0 directory USER PERM ..." >&2; exit 1; }
+export GIT_DIR=$1
+shift
+if git rev-parse --quiet --verify refs/info/rdk-self >/dev/null; then
+	audit=1
+else
+	audit=2
+	# auditing is not enabled for this?
+	echo "note: refs/info/rdk-self not found." >&2
+	echo "note: I will not update with any message then." >&2
+	exit 1
+fi
+# parity check is applicable even to the -m options, since they also come in pairs
+[ $(($# % 2)) -eq 0 ] || { echo "expected pairs" >&2; exit 1; }
+[ -n "$GIT_AUTHOR_NAME" ] || { echo "Need to know who you are." >&2; exit 1; }
+
+MESG="$(mktemp)"
+trap 'rm "$MESG"' EXIT
+
+while [ $# -ne 0 ]; do
+	if [ "$1" = 'DEFAULT' ]; then
+		git config shell.permission "$2"
+	elif [ "$1" = '-m' ]; then
+		# It's okay to start with a newline; we'll use 1d to delete it
+		# (have to do this because there is no real "array" in sh :c)
+		echo >> "$MESG"
+		printf '%s\n' "$2" >> "$MESG"
+	else
+		git config shell."$1".permission "$2"
+	fi
+	shift 2
+done
+
+if [ ! -s "$MESG" ]; then
+	# I'll assume we are running this for the first time;
+	# since subsequent invocations can be done elsewhere.
+	# Of course, we could use some heuristics, like checking
+	# the # of commits in the meta-ref... but I'd say that
+	# scenario comes up less often than we worry they do :)
+	printf '\ninit acl\n' >> "$MESG"
+fi
+
+# This is going to be a full snapshot; node mode/time will
+# not be abbreviated...
+store-meta -u -m "$(sed 1d "$MESG")" "$GIT_DIR" refs/info/rdk-self

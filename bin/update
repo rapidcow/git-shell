@@ -1,0 +1,16 @@
+#!/bin/sh
+
+case "$1" in # $revname
+refs/info/*)
+	case "$REMOTE_USER_PERMISSION" in
+	*s*)
+		;;
+	*)
+		cat <<BAD >&2
+error: You may not update \`$1' unless you are a super user.
+BAD
+		exit 1
+		;;
+	esac
+	;;
+esac
