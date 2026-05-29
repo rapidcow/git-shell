@@ -133,7 +133,7 @@ sub rDNS
 }
 
 our $dns = Net::DNS::Resolver->new(
-	nameservers => [ "rpi-4b.tails.endfind.me", "100.100.100.100" ],
+	nameservers => [ "NucBox-G3.river.mhfamily.rapidcow.net", "100.100.100.100" ],
 	recurse => 0,
 );
 
