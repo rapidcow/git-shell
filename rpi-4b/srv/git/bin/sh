@@ -136,6 +136,8 @@ our $dns = Net::DNS::Resolver->new(
 	#nameservers => [ "NucBox-G3.river.mhfamily.rapidcow.net", "100.100.100.100" ],
 	nameservers => [ "100.83.157.49", "100.115.212.41", "100.76.12.54", "100.100.100.100" ],
 	recurse => 0,
+	retrans => 1,
+	retry => 3,
 );
 
 sub MY_gethostbyaddr
