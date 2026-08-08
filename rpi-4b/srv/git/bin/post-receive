@@ -146,9 +146,11 @@ sub delta (\@)
 		# and if somehow HEAD isn't a symbolic ref
 		# (which it should be, but what do i know...)
 		# we track that too.
+		#
+		# infos is the collocated version of info.
 		my ($count, $diffs);
 		if (
-			$ref =~ m!(^|/)refs/(heads|remotes|notes|info|logs|)/!n
+			$ref =~ m!(^|/)refs/(heads|remotes|notes|info|logs|infos|)/!n
 			|| $ref =~ m!(^|/)HEAD$!
 		) { eval {
 			# This bit comes from utils/prep-commit
