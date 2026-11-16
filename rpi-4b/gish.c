@@ -6,7 +6,7 @@
  * as a supplementary one), so only members of the git group can run it
  * at all.  It becomes the git user with a clean environment:
  *
- *   gish            drops into an interactive /usr/bin/ash
+ *   gish            drops into an interactive /bin/ash
  *   gish CMD ARGS   runs CMD ARGS
  *
  * HOME/USER/LOGNAME are those of git; the caller's identity survives
@@ -27,7 +27,7 @@
 #include <unistd.h>
 
 #define GIT_USER "git"
-#define SHELL_PATH "/usr/bin/ash"
+#define SHELL_PATH "/bin/ash"
 #ifndef HAVE_SETPROGNAME
 /* Minimal stand-in for BSD setprogname()/getprogname() (cf. libbsd). */
 static const char *progname = "gish";
