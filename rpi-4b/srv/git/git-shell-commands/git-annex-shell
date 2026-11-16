@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+# -*- coding: us-ascii -*-
+
+import logging
+import itertools
+
+import fcntl
+import os
+import signal
+
+import shutil
+import subprocess as ipc
+import sys
+import tempfile
+
+import datetime
+import time
+
+import logging
+
+
+def exec_please(argv):
+    exe = shutil.which(argv[0])
+    if exe is None:
+        sys.exit(f"{exe} not found")
+    os.execv(exe, argv)
+
+
+def env_merge(env_spec):
+    amalgamation = dict(os.environ)
+    for reserved in {'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'}:
+        if reserved in amalgamation:
+            amalgamation.pop(reserved, None)
+    for name, value in env_spec.items():
+        if value is None:
+            amalgamation.pop(name, None)
+        else:
+            amalgamation[name] = value
+    return amalgamation
+
+
+def get_trailer():
+    trailer = []
+    # Format it in the same way post-receive formats it
+    try:
+        trailer.append(f"Submitted-by: {os.environ['REMOTE_IDENT']}\n")
+    except KeyError:
+        pass
+    try:
+        trailer.append(f"From: {os.environ['SSH_CONNECTION_FROM']}\n")
+    except KeyError:
+        pass
+    try:
+        trailer.append(f"Host: {os.environ['SSH_CONNECTION_HOST']}\n")
+    except KeyError:
+        pass
+
+    if trailer:
+        return "\n" + ''.join(trailer)
+    return ''
+
+
+def commit(start_tree, start_time, commondir, directory, argv, info):
+    command = argv[1]
+    pretty_argv = ''.join(
+        itertools.starmap(
+            lambda i, n: f"[{i}] {n!r}\n" if i != 2 else f"[{i}] =SPOOFED=\n",
+            enumerate(argv),
+        )
+    )
+    trailer = get_trailer()
+
+    if 'status' in info:
+        status = info['status']
+        if status < 0:
+            sig2name = signal.Signals(-status).name
+            subject = f"git-annex-shell {command}: child died ({sig2name})"
+            epilogue = f"""\
+Child died with signal {-status} ({sig2name}).
+"""
+        else:
+            subject = (
+                f"git-annex-shell {command}: child exited with code {status}"
+                if status else
+                f"git-annex-shell {command}: complete!"
+            )
+            epilogue = f"""\
+Child exited with code {status}.
+"""
+    elif 'signal' in info:
+        import traceback
+        signal = info['signal']
+        sig2name = signal.Signals(signal).name
+        stackframe = traceback.extract_stack(info['frame'])
+        stacktrace = ''.join(traceback.format_list(stackframe))
+        # stacktrace ends with a "\n"!
+        subject = f"git-annex-shell: died ({sig2name})"
+        epilogue = f"""\
+I died with signal {signal} ({sig2name}).
+
+Call stack (most recent call last):
+{stacktrace}\
+"""
+
+    (my_tree, status) = callve_once(
+            ['git', 'rev-parse', 'refs/heads/git-annex'],
+            env_merge({'GIT_DIR': commondir}))
+
+    logger.debug('new git-annex is at %r', my_tree)
+
+    if not (status == 0 and my_tree):
+        # Can't commit anything....
+        return
+
+    commit_lock = os.path.join(directory, 'annex', 'commitlock')
+    wait_begin = time.time()
+    released = False
+    timeout = 300
+    t = 1
+    while True:
+        try:
+            with open(commit_lock, 'x', encoding='us-ascii') as fp:
+                fp.write(f"{os.getpid()}\n")
+            logger.info('LOCK')
+            released = True
+            break
+        except FileExistsError:
+            pass
+        if time.time() - wait_begin > timeout:
+            break
+        if 'signal' not in info:
+            print('(Waiting for log to be released...)\n', sys.stderr)
+        time.sleep(t)
+
+    logger.debug('obtained? %s', released)
+    if not released:
+        logger.error('no lock obtained (300s timeout)')
+        pid = os.getpid()
+        error_now = datetime.datetime.now(datetime.timezone.utc)
+        error_ref = error_now \
+            .strftime(f'refs/info/error/%Y%m%d-%H%M%S_%f-pid-{pid}')
+        # Get the current tree anyways -- might be good for error reporting?
+        (ref_tree, _) = callve_once(
+                ['git', 'rev-parse', 'refs/heads/git-annex'],
+                env_merge({'GIT_DIR': directory}))
+        end_time = datetime.datetime.now().astimezone()
+        end_time_git_date = end_time.strftime('@%s %z')
+        with pipeve(['git', 'hash-object', '-t', 'blob', '--stdin'],
+                    env_merge({'GIT_DIR': directory})) as chld:
+            chld.stdin.write(f"""\
+Lock timeout last resort report: {error_now}
+
+Believe it or not, I cannot wait for the lock file
+{commit_lock!r} to be released.  So I will just dump
+the information I have in my makeshift GIT_DIR and
+pray that you can figure it out.
+
+My original commit subject was going to be:
+{subject}
+
+The job began at: {start_time} ({start_time_git_date})
+The arguments were:
+{pretty_argv}
+git-annex was initially at: {start_tree}
+While I waited for the commit lock to be released,
+git-annex ended up at: {ref_tree}
+git-annex I wanted to commit was: {end_tree}
+
+It is now {end_time} {end_time_git_date}.
+
+Information about the child process:
+{epilogue}
+{trailer}\
+""".encode('utf-8'))
+            chld.stdin.flush()
+            chld.stdin.close()
+            blob_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
+            status = chld.wait()
+        logger.debug('hash-object blob = %d oid %r', status, blob_oid)
+        if blob_oid:
+            status = ipc.Popen(['git', 'update-ref', error_ref, blob_oid],
+                               env_merge({'GIT_DIR': directory})).wait()
+            logger.debug('update-ref %s %r = %d', error_ref, blob_oid, status)
+        # commit ref-update nonetheless
+        return (start_tree, ref_tree, f"Update ref via {subject!r}: failed")
+
+    try:
+        # Reminder: git-annex may be unborn at this time,
+        # and we should be prepared to handle it....
+        (ref_tree, _) = callve_once(
+                ['git', 'rev-parse', 'refs/heads/git-annex'],
+                env_merge({'GIT_DIR': directory}))
+
+        logger.debug('Has it changed? %r => %r', start_tree, ref_tree)
+        logger.debug('start_tree=%r my_tree=%r ref_tree=%r', start_tree, my_tree, ref_tree)
+
+        if start_tree == my_tree == ref_tree:
+            logger.debug("This is a no-op! (a read-only operation perhaps?)")
+            return
+
+        end_time = datetime.datetime.now().astimezone()
+
+        # This is expensive -- yes.  But I'd rather have this than
+        # have to see this:
+        #
+        #    fatal: Unable to create '/srv/git/our/cooper/drv.git/annex/index.lock': File exists.
+        #
+        #    Another git process seems to be running in this repository, e.g.
+        #    an editor opened by 'git commit'. Please make sure all processes
+        #    are terminated then try again. If it still fails, a git process
+        #    may have crashed in this repository earlier:
+        #    remove the file manually to continue.
+        #
+        # It is said that git uses *.lock instead of fcntl lock
+        # according to Joey; I suppose the conflict arises from
+        # both git-annex and us trying to commit at the same time.
+        #
+        # https://git-annex.branchable.com/devblog/day_27__locking_fun/
+        real_index = os.path.join(directory, 'annex', 'index')
+        copy_index = os.path.join(commondir, 'index')
+        with open(real_index, 'rb') as real_fp:
+            logger.debug('flock LOCK_EX on %r', real_index)
+            fcntl.flock(real_fp.fileno(), fcntl.LOCK_EX)
+            logger.debug('flock LOCK_EX on %r obtained', real_index)
+            with open(copy_index, 'wb') as copy_fp:
+                shutil.copyfile(real_index, copy_index)
+            logger.debug('flock LOCK_UN on %r', real_index)
+            fcntl.flock(real_fp.fileno(), fcntl.LOCK_UN)
+            logger.debug('flock LOCK_UN on %r released', real_index)
+        (real_tree, wrte_status) = callve_once(
+                ['git', 'write-tree'],
+                env_merge({'GIT_INDEX_FILE': copy_index, 'GIT_DIR': directory}))
+        os.remove(copy_index)
+
+        if real_tree:
+            tree_used = 'from the index'
+        else:
+            (real_tree, status) = callve_once(
+                    ['git', 'rev-parse', f"{my_tree}^{{tree}}"],
+                    env_merge({'GIT_DIR': directory}))
+            assert real_tree and status == 0
+            tree_used = 'from my commit'
+
+        if bool(start_tree) != bool(ref_tree) or start_tree != ref_tree:
+            parent_tree = ref_tree or start_tree
+            start_tree_desc = f"was at {start_tree}" if start_tree else 'did not exist'
+            ref_tree_desc = f"is at {ref_tree}" if ref_tree else 'does not exist'
+            parent_desc = f"on {parent_tree}" if parent_tree else "on neither"
+            describe_race = f"""\
+I have also observed a possible race condition:
+Initially, refs/heads/git-annex {start_tree_desc};
+however, refs/heads/git-annex now {ref_tree_desc}.
+I hope that whoever swooped in there did not
+clobber the original history.  Because of that,
+I will be basing this commit {parent_desc}.
+"""
+        else:
+            # Take any one of the two, and compare
+            parent_tree = start_tree
+            if start_tree:
+                describe_race = f"Before this, refs/heads/git-annex was at {ref_tree}.\n"
+            else:
+                describe_race = f"Before this, refs/heads/git-annex was unborn.\n"
+
+        commit_env = {'GIT_DIR': directory}
+        try:
+            commit_env['GIT_AUTHOR_NAME'] = os.environ['REMOTE_NAME']
+        except KeyError:
+            pass
+        try:
+            commit_env['GIT_AUTHOR_EMAIL'] = os.environ['REMOTE_USER']
+        except KeyError:
+            pass
+
+        with pipeve(['git', 'commit-tree',
+                     # The first parent is only meaningful when git-annex
+                     # was already in somewhere; otherwise, our second parent
+                     # (which we attempt to "certify" here) might as well
+                     # just be the first (and only) parent.
+                     *['-p', parent_tree] * bool(parent_tree),
+                     *['-p', my_tree],
+                     '-F', '-', real_tree],
+                    env_merge(commit_env)) as chld:
+            chld.stdin.write(f"""\
+{subject}
+
+For this commit, I read the tree {tree_used}.
+{describe_race}
+My commit was {my_tree}.
+
+The following command was executed:
+{pretty_argv}\
+
+This transaction began at: {start_time}
+This transaction ended at: {end_time}
+{epilogue}{trailer}\
+""".encode('utf-8'))
+            chld.stdin.flush()
+            chld.stdin.close()
+            commit_oid = chld.stdout.readline().decode('us-ascii').removesuffix("\n")
+            status = chld.wait()
+
+        logger.debug('commit-tree(env = %r) = %d oid %r', commit_env, status, commit_oid)
+
+        status = ipc.Popen(['git', 'update-ref', 'refs/heads/git-annex', commit_oid],
+                           env=env_merge({'GIT_DIR': directory})).wait()
+        logger.debug('update-ref refs/heads/git-annex %r = %d', commit_oid, status)
+        if status == 0:
+            return (ref_tree, commit_oid, f"Update ref via {subject!r}")
+        else:
+            return (ref_tree, ref_tree, f"Update ref via {subject!r}: FAILED")
+    finally:
+        if released:
+            logger.info('UNLOCK')
+            os.remove(commit_lock)
+
+
+def run_post_receive(directory, old_oid, new_oid, status):
+    # actually, returning the status is silly -- post-receive never get to see it
+    # or maybe....
+    recv_hook = os.path.join(directory, 'hooks', 'post-receive')
+    if os.path.isfile(recv_hook) and os.access(recv_hook, os.X_OK):
+        recv_path = os.path.join('hooks', 'post-receive')
+        with ipc.Popen([recv_path], stdin=ipc.PIPE, cwd=directory, env=env_merge({
+            'GIT_DIR': '.', 'UPDATE_STATUS': status,  # ok, we still need to define GIT_DIR...
+        })) as chld:
+            chld.stdin.write(f"{old_oid} {new_oid} refs/heads/git-annex\n".encode("us-ascii"))
+            chld.stdin.close()
+            status = chld.wait()
+            logger.debug('post-receive exit code = %d', status)
+
+
+def pipeve(argv, envp):
+    return ipc.Popen(argv, env=envp, stdin=ipc.PIPE, stdout=ipc.PIPE)
+
+def callve_once(argv, envp, *, encoding='utf-8', errors='strict'):
+    text = dict(text=True, encoding=encoding, errors=errors)
+    with ipc.Popen(argv, **text, env=envp, stdout=ipc.PIPE) as chld:
+        line = chld.stdout.readline().removesuffix("\n")
+        chld.stdout.close()
+        status = chld.wait()
+        return (line, status)
+
+
+# https://docs.python.org/3/howto/logging-cookbook.html
+logger = logging.getLogger('git-annex-shell')
+logger.setLevel(logging.DEBUG)
+
+def main():
+    prog = sys.argv[0]
+    if len(sys.argv) < 3:  # need 2 arguments excluding $0
+        sys.exit(f"usage: {prog} <command> <directory> ...")
+
+    # create file handler
+    fh = logging.FileHandler('/var/log/git/annex/shell.log')
+    fh.setLevel(logging.DEBUG)
+    ## create console handler
+    #ch = logging.StreamHandler()
+    #ch.setLevel(logging.ERROR)
+    # format handlers
+    formatter = logging.Formatter('[%(asctime)s pid=%(process)d] %(filename)s:%(lineno)d [%(levelname)s] %(message)s')
+    fh.setFormatter(formatter)
+    #ch.setFormatter(formatter)
+    # register handlers
+    logger.addHandler(fh)
+    #logger.addHandler(ch)
+    del fh
+
+    (command, directory) = sys.argv[1:3]
+    # This bit by git-annex is useless if we're already ${HOME}
+    argv = ['git-annex-shell', command, directory]
+    directory = directory.removeprefix('/~/')
+    argv.extend(sys.argv[3:])
+
+    # These are read-only operations and thus do not warrant audit
+    if command in {'configlist', 'inannex'}:
+        logger.debug('Direct exec %r', argv)
+        exec_please(argv)
+
+    with tempfile.TemporaryDirectory() as commondir:
+        (start_tree, _) = callve_once(
+                ['git', 'rev-parse', 'refs/heads/git-annex'],
+                env_merge({'GIT_DIR': directory}))
+        start_time = datetime.datetime.now().astimezone()
+        logger.debug('start_tree=%r start_time=%r', start_tree, str(start_time))
+
+        for want in ('packed-refs', 'refs', 'HEAD'):
+            wsrc = os.path.join(directory, want)
+            if not os.path.exists(wsrc):
+                continue
+            wdst = os.path.join(commondir, want)
+            os.makedirs(os.path.dirname(wdst), exist_ok=True)
+            if os.path.islink(wsrc):
+                os.symlink(os.readlink(wsrc), wdst)
+            elif os.path.isfile(wsrc):
+                shutil.copy(wsrc, wdst)
+            else:
+                shutil.copytree(wsrc, wdst)
+
+        # share the object database -- you will follow it,
+        # right Linux?
+        for need in ('config', 'hooks', 'info', 'objects', 'annex'):
+            nsrc = os.path.abspath(os.path.join(directory, need))
+            if os.path.exists(nsrc):
+                ndst = os.path.join(commondir, need)
+                os.symlink(nsrc, ndst)
+
+        def TRAP(signal, frame):
+            logger.debug('signal %d caught!', signal)
+            result = commit(start_tree, start_time, commondir, directory, argv, {'signal': signal, 'frame': frame})
+            logger.debug('commit result = %r', result)
+            if result:
+                run_post_receive(directory, *result)
+                logger.debug('running post-receive')
+            logger.debug('goodbye cruel world...')
+            sys.exit(signal)
+
+        logger.debug('registering trap')
+        for bad in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(bad, TRAP)
+
+        argv[2] = commondir
+        logger.debug('Indirect exec: %r', argv)
+        status = ipc.Popen(argv).wait()
+        logger.debug('child died with %d', status)
+
+        result = commit(start_tree, start_time, commondir, directory, argv, {'status': status})
+        logger.debug('commit result = %r', result)
+        if result:
+            logger.debug('running post-receive')
+            run_post_receive(directory, *result)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except SystemExit:
+        raise
+    except:
+        import traceback
+        logger.error("main program exited")
+        logger.error(traceback.format_exc())
+        raise

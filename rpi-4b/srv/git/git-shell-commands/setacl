@@ -1,0 +1,73 @@
+#!/bin/sh
+# NOTE: need git version 2.46.0 or newer, because this
+# depends on git config subcommands being implemented
+# (specifically 'ps/config-subcommands', v2.46.0~169,
+# in <cover.1709724089.git.ps@pks.im>).
+
+die () {
+	printf '%s\n' "$*"
+	exit 64  # EX_USAGE
+}
+
+[ $# -ge 2 ] || die "too few arguments"
+GIT_DIR=$1
+export GIT_DIR
+
+if [ $# -eq 2 ]; then
+	set -- "$1" "$REMOTE_USER" "$2"
+fi
+[ $(($# % 2)) -eq 1 ] || die "expected pairs"
+
+TMP="$(mktemp)" || die "mktemp error"
+trap 'rm "$TMP"' EXIT
+
+Gish_SetAcl ()
+{
+	user="$1"
+	perm="$2"
+	if [ "$user" != DEFAULT ]; then
+		git config set shell."$user".permission "$perm" &&
+		# Need to use GNU coreutils for this
+		env printf 'setacl %q ok (%s)\n' "$user" "$perm"
+	else
+		git config set shell.permission "$perm" &&
+		printf 'setacl ok (%s)\n' "$perm"
+	fi
+}
+
+# duppin hell
+# https://unix.stackexchange.com/a/67658/671901
+{
+	{
+		{
+(
+	set -e
+	shift
+	# In case my math goes wrong, this can still save me somewhat...
+	while [ $# -gt 0 ]; do
+		Gish_SetAcl "$1" "$2"
+		shift 2
+	done
+)
+			echo "[exit code $?]" >>"$TMP"
+		} 3>&- | tee -a "$TMP" >&3 3>&-
+	} 2>&1 | tee -a "$TMP" 3>&-
+} 3>&1
+
+export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
+git rev-parse -q --verify "$STORE_META_REF" >/dev/null &&
+GIT_AUTHOR_NAME="$REMOTE_NAME" \
+GIT_AUTHOR_EMAIL="$REMOTE_USER" \
+store-meta -q -s -m "$(
+	echo "git shell: $(basename "$0")"
+	echo
+	echo "I was invoked with the following arguments:"
+	echo
+	python3 -c 'import sys; import itertools; print(*itertools.starmap(lambda i, r: "[%d] %r\n" % (i, r), enumerate(sys.argv[1:])), sep="", end="")' "$0" "$@"
+	echo
+	cat "$TMP"
+	echo
+	echo "Submitted-by: $REMOTE_IDENT"
+	echo "From: $SSH_CONNECTION_FROM"
+	echo "Host: $SSH_CONNECTION_HOST"
+)" -- "$GIT_DIR"

@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Shamelessly ripped off of http://www.zx2c4.com/ip
+# (except the last line is port, not User-Agent)
+
+cat <<MYIP
+$SSH_CONNECTION_PEERADDR
+$SSH_CONNECTION_PEERNAME
+$SSH_CONNECTION_PEERPORT
+MYIP

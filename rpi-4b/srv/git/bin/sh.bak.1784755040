@@ -1,0 +1,805 @@
+#!/usr/bin/env perl
+
+use utf8;
+use strict;
+
+use Text::ParseWords;
+use Data::Dumper ();
+use Config;
+
+use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
+use Fcntl qw(O_WRONLY O_CREAT O_APPEND);
+use POSIX ();
+use User::pwent;
+
+use Encode;
+use Encode::Locale;
+use File::Spec;
+
+use Socket qw(inet_aton inet_pton);
+use Socket qw(AF_INET AF_INET6);
+use Net::DNS ();
+
+use constant R_OK => 1;   # git-upload-pack
+use constant W_OK => 2;   # git-receive-pack    (clobber not ok)
+use constant X_OK => 4;   # git-upload-archive
+use constant A_OK => 8;   # append ONLY (subset of W_OK)
+use constant S_OK => 16;  # clobber ok
+
+use I18N::Langinfo qw(langinfo CODESET);
+
+sub LOG {
+	my (undef, $file, $line) = caller;
+	# In case we are blocked by flock
+	my @mesg = "[@{[scalar gmtime time]} $file:$line pid=$$] ";
+	# be lax, don't croak at this stage...
+	push @mesg, map { encode('utf8', $_) } @_;
+	chomp @mesg;
+	sysopen my $LOG, '/var/log/git/shell.log',
+		O_WRONLY | O_APPEND | O_CREAT,
+		0640 or die "log error: $!\n";
+	flock($LOG, LOCK_EX) or die "log error: $!\n";
+	print $LOG @mesg, "\n" or die "log error: $!\n";
+	flock($LOG, LOCK_UN) or die "log error: $!\n";
+	close $LOG or die "log error: $!\n";
+}
+
+sub stringify
+{
+	chomp (my @ret = Data::Dumper->new(\@_)
+		->Terse(1)->Indent(0)->Useqq(1)->Dump);
+	wantarray ? @ret : $ret[0];
+}
+
+BEGIN {
+	$SIG{'__DIE__'} = sub {
+		# Mask all conceivable errnos
+		$! = 0;
+		$? = 0;
+		CORE::die(@_);
+	};
+
+	if (!exists $ENV{'LANGUAGE'}) {
+		$ENV{'LANGUAGE'} = exists $ENV{'LANG'} ? $ENV{'LANG'} : 'C.UTF-8';
+	}
+	if (!exists $ENV{'LANG'}) { $ENV{'LANG'} = $ENV{'LANGUAGE'}; }
+	if (!exists $ENV{'LC_ALL'}) { $ENV{'LC_ALL'} = $ENV{'LANG'}; }
+	POSIX::setlocale(&POSIX::LC_ALL, "");
+
+	my $locale_codeset = langinfo(CODESET);
+	# Translation not needed yet?
+	my $locale_charset = $locale_codeset;
+	# Android Password Store uses ANSI_X3.4-1968, aka Ascii,
+	# so we cannot reliably tell the soundness of an encoding
+	# by encoding an arbitrary Unicode string.... i should
+	# have noticed that by now.
+	my $bits = eval { encode(
+		$locale_charset, 'Hello World',
+		&Encode::FB_CROAK | &Encode::LEAVE_SRC,
+	) } or do {
+		my $locale_chrinfo = $locale_charset eq $locale_codeset
+			? $locale_charset : "$locale_charset (from $locale_codeset)";
+		LOG "Encode::encode croaked for encoding $locale_chrinfo: $@";
+		print STDERR "E: bad locale encoding: $locale_chrinfo\n";
+		exit(1);
+	};
+
+	###LOG "Test message with $locale_charset: ", stringify ($bits);
+}
+
+use open qw(:std :locale);
+
+sub DIE_DIE_DIE
+{
+	CORE::die("internal error, sorry\n");
+	eval { POSIX::_exit(&POSIX::EXIT_FAILURE) };
+	exit -1;
+}
+
+sub addr_port
+{
+	my @nice;
+	while (@_) {
+		my ($addr, $port) = splice @_, 0, 2;
+		my $host = rDNS($addr);
+		$addr =~ /:/ and $addr = "[$addr]";
+		push @nice, "$addr:$port" . (defined $host ? " ($host)" : "");
+	}
+	wantarray ? @nice : $nice[0];
+}
+
+my %CANON_CASE;
+my %RDNS_CACHE;
+
+sub rDNS
+{
+	my $addr = shift;
+	exists $RDNS_CACHE{$addr} and return $RDNS_CACHE{$addr};
+	my $in_addr;
+	my $family;
+	# Try IPv4 first
+	if ($in_addr = inet_aton($addr)) {
+		$family = AF_INET;
+	}
+	# IPv6?
+	elsif ($in_addr = inet_pton(AF_INET6, $addr)) {
+		$family = AF_INET6;
+	}
+	return unless defined $family;
+	my $host = MY_gethostbyaddr($in_addr, $family);
+	defined $host or $host = gethostbyaddr($in_addr, $family);
+	return unless defined $host;
+	$RDNS_CACHE{$addr} = exists $CANON_CASE{$host} ? $CANON_CASE{$host} : $host;
+}
+
+our $dns = Net::DNS::Resolver->new(
+	#nameservers => [ "NucBox-G3.river.mhfamily.rapidcow.net", "100.100.100.100" ],
+	nameservers => [ "100.83.157.49", "100.115.212.41", "100.76.12.54", "100.100.100.100" ],
+	recurse => 0,
+);
+
+sub MY_gethostbyaddr
+{
+	my $rev = &ARPArev;
+	#LOG "<<>> DiG <<>> PTR ", stringify($rev);
+	my ($PTR) = Net::DNS::rr($dns, $rev, "PTR", "IN");
+	return unless $PTR;
+	my $name = $PTR->ptrdname;
+	#LOG "RESOLVED! it's ", stringify($name);
+
+	# Ensure forward DNS matches the reverse
+	my ($in_addr, $family) = @_;
+	if ($family == AF_INET) {
+		my ($A) = Net::DNS::rr($dns, $name, "A", "IN");
+		#LOG "CHECK: is there an A record?";
+		return unless $A;
+		# $A is a Net::DNS::RR:A object
+		#LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
+		return unless inet_aton($A->address) == $in_addr;
+		return $name;
+	}
+	if ($family == AF_INET6) {
+		my ($A) = Net::DNS::rr($dns, $name, "AAAA", "IN");
+		#LOG "CHECK: is there a quad-A record?";
+		return unless $A;
+		# $A is a Net::DNS::RR:AAAA object
+		#LOG "CHECK: ", stringify($name), " is ", stringify($A->address);
+		return unless inet_pton(AF_INET6, $A->address) == $in_addr;
+		LOG stringify($name), "is OK";
+		return $name;
+	}
+	die "BUG: MY_gethostbyaddr: family neither AF_INET nor AF_INET6\n";
+}
+
+# There is Net::IP->reverse_ip which is comforting
+# ... but then the data format is kinda cursed
+# (I mean binip? that produces a BIT STRING?)
+# Naming was based on Anubis's arpaReverseIP expression
+# https://anubis.techaro.lol/docs/admin/configuration/expressions/#arpareverseip
+sub ARPArev
+{
+	my ($in_addr, $family) = @_;
+	if ($family == AF_INET) {
+		return join ".", (reverse map {
+			$_; ### sprintf("%d", $_);
+		} unpack('C4', $in_addr)), "in-addr.arpa.";
+	}
+	if ($family == AF_INET6) {
+		return join ".", (reverse split //,
+			unpack("H32", $in_addr) =~ y/A-F/a-f/r,
+		), "ip6.arpa.";
+	}
+	die "BUG: ARPArev: family neither AF_INET nor AF_INET6\n";
+}
+
+BEGIN {
+	foreach my $well_known (qw(
+		RCs-T480s RCs-T480 RCs-MacBook-Pro
+		RCs-iPhone RCs-iPad RCs-Tab-S7
+		Pixel-9-Pro cooper RPi-4B RPi-02w
+	)) {
+		foreach my $zone (qw(
+			.tails.endfind.me
+			.local
+		)) {
+			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
+			$CANON_CASE{lc($well_known) . $zone} = $well_known . $zone;
+		}
+	}
+}
+
+my $peer_info = '???';
+
+sub exec_please
+{
+	if (@_ < 2) {
+		LOG "BUG: exec_please called with 0 or 1 argument\n";
+		DIE_DIE_DIE;
+	}
+	my $exe = shift;
+	defined (my $pid = fork) and
+	pipe my ($stat_reader, $stat_writer)
+		or goto ERRNO_DIE;
+	if ($pid) {
+		close $stat_writer;
+		LOG "from $peer_info: fork child $pid\n";
+		my $mesg = <$stat_reader>;
+		if (defined $mesg) {
+			chomp $mesg;
+			LOG "from $peer_info: child $pid died: $mesg";
+			DIE_DIE_DIE;
+		}
+		close $stat_reader;
+		waitpid $pid, 0;
+		my $code = $? >> 8;
+		LOG "from $peer_info: child $pid exited with code ", $code,
+			($? & 127 ? do {
+				my @sig_name = split ' ', $Config{'sig_name'};
+				my $sig_name = $sig_name[$? & 127];
+				$sig_name ? " SIG$sig_name" : " signal " . $? & 127;
+			} : ""),
+			($? & 128 ? " (core dumped)" : "");
+		POSIX::raise($? & 127) if $? & 127;
+		exit $code;
+	}
+	else {
+		close $stat_reader;
+		eval {
+			my $flags = fcntl($stat_writer, F_GETFD, 0)
+				or die "fcntl GETFD failed: $!\n";
+			fcntl($stat_writer, F_SETFD, $flags | FD_CLOEXEC)
+				or die "fcntl SETFD failed: $!\n";
+			LOG "exec @{[stringify(\@_)]}";
+			exec { $exe } @_ or die "exec error: $!\n";
+		};
+		print {$stat_writer} $@;
+		close $stat_writer;
+		# please die
+		eval { POSIX::_exit(&POSIX::EXIT_FAILURE) };
+		exit -1;
+	}
+
+ERRNO_DIE:
+	LOG "from $peer_info: error: exec @{[stringify(\@_)]}: $!\n";
+	DIE_DIE_DIE;
+}
+
+unless (chdir) {
+	LOG "chdir HOME: $!\n";
+	DIE_DIE_DIE;
+}
+
+my ($peer_addr, $peer_port, $host_addr, $host_port) = do {
+	my $nextion = $ENV{'SSH_CONNECTION'};
+	$nextion or die "error: SSH_CONNECTION unset\n";
+	my @nextion = split ' ', $nextion, 5;
+	if (@nextion < 4 || grep { !$_ } @nextion) {
+		LOG "error parsing SSH_CONNECTION: some ",
+		"untrue values in: ", stringify(\@nextion);
+		DIE_DIE_DIE;
+	}
+	@nextion;
+};
+# XXX: we should probably just rename this guy to PEER
+$ENV{'SSH_CONNECTION_FROM'}
+	= $ENV{'SSH_CONNECTION_PEER'}
+	= addr_port($peer_addr, $peer_port);
+$ENV{'SSH_CONNECTION_HOST'} = addr_port($host_addr, $host_port);
+$ENV{'SSH_CONNECTION_PEERADDR'} = $peer_addr;
+my $peer_name = rDNS($peer_addr);
+$ENV{'SSH_CONNECTION_PEERNAME'} = $peer_name if defined $peer_name;
+$ENV{'SSH_CONNECTION_PEERPORT'} = $peer_port;
+$ENV{'SSH_CONNECTION_HOSTADDR'} = $host_addr;
+my $host_name = rDNS($host_addr);
+$ENV{'SSH_CONNECTION_HOSTNAME'} = $host_name if defined $host_name;
+$ENV{'SSH_CONNECTION_HOSTPORT'} = $host_port;
+$peer_info = "$ENV{SSH_CONNECTION_PEER} => $ENV{SSH_CONNECTION_HOST}";
+
+if (grep { $_ eq $peer_addr } qw(127.0.0.1 ::1)) {
+	my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
+	if ($command =~ s/^SSH_CONNECTION='([^']+)'( |$)//) {
+		my ($pxntion, $delim) = $1;
+		LOG "proxy override $ENV{SSH_CONNECTION} => $pxntion";
+		my @pxntion = split ' ', $pxntion, 5;
+		if (@pxntion < 4 || grep { !$_ } @pxntion) {
+			LOG "error parsing proxied SSH_CONNECTION: ",
+			"some untrue values in: ", stringify(\@pxntion);
+			DIE_DIE_DIE;
+		}
+		$peer_info = join('', map { "$_ => " } addr_port(@pxntion)) . $peer_info;
+		if (defined $delim) {
+			delete $ENV{'SSH_ORIGINAL_COMMAND'};
+		}
+		else {
+			$ENV{'SSH_ORIGINAL_COMMAND'} = $command;
+		}
+	}
+}
+
+my @user_auth = do {
+	my $user_auth = $ENV{'SSH_USER_AUTH'};
+	$user_auth or die "error: SSH_USER_AUTH unset\n";
+	my @user_auth;
+	eval {
+		open my $fh, '<', $user_auth or die "open: $!";
+		chomp (@user_auth = <$fh>);
+		close $fh or LOG "[$peer_info] W: close error: $!";
+		1;
+	} or do {
+		LOG "[$peer_info] error reading user auth at $user_auth: $@";
+		DIE_DIE_DIE;
+	};
+	@user_auth;
+};
+
+my $user_have;
+foreach (@user_auth) {
+	if (/^publickey /g) {
+		$user_have = substr $_, pos;
+		last;
+	}
+}
+unless ($user_have) {
+	LOG "[$peer_info] publickey authentication not ",
+	"found for auth info: ", stringify(\@user_auth);
+	die <<WOW;
+How did you make it here without publickey authentication?
+WOW
+}
+$ENV{'REMOTE_AUTH_PUBLICKEY'} = $user_have;
+
+my $user_id;
+my $user_name;
+my $user_fullname;
+eval {
+	# Parse $HOME/.ssh/authorized_keys per sshd(8)
+	open my $keys, '<', '.ssh/authorized_keys';
+KEY:
+	while (<$keys>) {
+		chomp;  s/^\s+|\s+$//;
+		next if /^$/ || /^#/;   # blank lines or comments
+
+		my $line = stringify($_);
+
+		# Skip options
+		my @keyword = qw(
+			agent-forwarding     no-agent-forwarding
+			cert-authority
+			command
+			environment
+			expiry-time
+			from
+			permitlisten
+			permitopen
+			port-forwarding      no-port-forwarding
+			principals
+			pty                  no-pty
+			no-touch-required
+			verify-required
+			restrict
+			tunnel
+			user-rc              no-user-rc
+			X11-forwarding       no-X11-forwarding
+		);
+		pos = 0;
+		if (do {
+			# Match ssh options case-insensitively
+			my $ln = lc($_);
+			grep { rindex($ln, $_, 0) == 0 }
+			@keyword
+		}) {
+			# Skip options -- the crude way...
+			if (/\G((?:"(?:\\"|[^"])*"|\S)*)\s+/gc) {
+#				my $o = stringify($1);
+#				LOG <<EOM;
+#[$peer_info] DEBUG parse line $.: skip ssh option $o
+#EOM
+			}
+		}
+		my ($type, $key, $comment) = /\G(\S+)\s+(\S+)\s+(.*)/;
+		if (!$type || !$key) {
+			LOG "[$peer_info] error parse line $.: "
+			, "missing everything: "
+			, "(split fields ", stringify([
+				$type, $key, $comment
+			]), "?)";
+			next KEY;
+		}
+		if (!$comment) {
+			LOG "[$peer_info] error parse line $.: "
+			, "key must be commented";
+			next KEY;
+		}
+		if ($user_have eq "$type $key") {
+#			LOG "[$peer_info] You are $comment!\n";
+			if ($comment =~ /^(.+?)\s*<(.+?)>/) {
+				($user_name, $user_id) = ($1, $2);
+			} else {
+				$user_id = $comment;
+			}
+			# Perhaps somebody wants to name themselves "0"?
+			# But nobody is naming themselves '', because git
+			# wouldn't allow it so i can't either :(
+			unless (defined $user_name && length $user_name) {
+				($user_id, $user_name) = ($user_id =~ /<?(([^@]+)(?:@([^>]*))?)>?/);
+				$user_fullname = $user_id;
+			}
+			else {
+				$user_fullname = "$user_name <$user_id>";
+			}
+			unless (defined $user_name && length $user_name &&
+				defined $user_id && length $user_id)
+			{
+				LOG "[$peer_info] BUG parse line $.: ",
+				stringify([ name => $user_name, email => $user_id ]);
+				next KEY;
+			}
+			last KEY;
+		}
+	}
+	$peer_info .= " $user_fullname";
+	$peer_info .= " (publickey $user_have)" unless $user_fullname eq 'ANONYMOUS';
+	1;
+} or do {
+	LOG "[$peer_info] error processing authorized_keys: $@";
+	DIE_DIE_DIE;
+};
+
+unless ($user_id) {
+	LOG "[$peer_info] could not look up who is: $user_have";
+	DIE_DIE_DIE;
+}
+
+my $native_name = eval { encode("locale", $user_name) };
+if (!defined $native_name) {
+	LOG "[$peer_info] cannot encode name $user_name into locale encoding: $@";
+	DIE_DIE_DIE;
+}
+
+my $native_fullname = eval { encode("locale", $user_fullname) };
+if (!defined $native_fullname) {
+	# Unlikely?
+	LOG "[$peer_info] cannot encode fullname $user_fullname into locale encoding: $@";
+	DIE_DIE_DIE;
+}
+$ENV{'REMOTE_USER'} = $user_id;
+$ENV{'REMOTE_NAME'} = $native_name;
+$ENV{'REMOTE_IDENT'} = $native_fullname;
+
+my @other_ok = grep {
+	$_ ne 'no-interactive-login' &&
+	$_ ne 'git-annex-shell'
+} do {
+	my @ok;
+	my $dh;
+	opendir $dh, 'git-shell-commands' and
+	@ok = File::Spec->no_upwards(readdir $dh);
+	closedir($dh) if $dh;
+	grep { -f File::Spec->catfile('git-shell-commands', $_) && -x _ } @ok;
+};
+my @git_ok = qw(version upload-pack receive-pack upload-archive annex-version annex-shell);
+
+my $command = $ENV{'SSH_ORIGINAL_COMMAND'};
+my @words = defined $command ? shellwords($command) : ();
+
+if (!@words) {
+	LOG "from $peer_info: exec (none)";
+	$" = "\n";
+	die <<EOM;
+Hello $native_name. You've successfully authenticated,
+but I do not provide interactive shell access. Please
+pass one of the following sanctioned commands instead:
+
+@{[ @other_ok, map { "git-$_" =~ s/-(version)/ $1/gr } @git_ok ]}
+EOM
+}
+
+LOG "from $peer_info: exec @{[stringify(\@words)]} (originally @{[stringify($command)]})";
+
+# Normalize command
+if ($words[0] eq 'git-version') {
+	LOG "from $peer_info: usage error (git-version)\n";
+	die "error: Use git version (two words)\n";
+}
+if ($words[0] eq 'git') {
+	if (@words < 2) {
+		LOG "from $peer_info: REJ (insufficient git argv)";
+		die "error: git what?\n";
+	}
+	if ($words[1] eq 'annex') {
+		splice @words, 0, 2 => ('git-annex');
+	}
+	# "version" is not a real subcommand, so it must not be merged
+	elsif ($words[1] eq 'version') {
+		my @argv = splice(@words, 0, 2);
+		foreach (@words) {
+			# Do not invoke --help, as it execs less and
+			# "breaks" the user out of the controlled shell
+			# ONLY parse -h, only!
+			if ($_ eq '-h' || $_ eq '--help') {
+				push @argv, '-h';
+				last;
+			}
+			if ($_ eq '--no-build-options' || $_ eq '--build-options') {
+				push @argv, $_;
+			}
+			else {
+				LOG "from $peer_info: REG (bad git version usage)";
+				die "usage: git version [--[no]-build-options]\n";
+			}
+		}
+		exec_please($argv[0], @argv);
+	}
+	elsif (grep {$words[1] eq $_} @git_ok) {
+		splice @words, 0, 2 => ("git-$words[1]");
+	}
+	else {
+		LOG "from $peer_info: REJ (bad git word $words[1])";
+		die "error: I do not allow this git subcommand.\n";
+	}
+}
+
+if ($words[0] eq 'git-annex-version') {
+	LOG "from $peer_info: usage error (git-annex-version)\n";
+	die "error: Use git-annex version or git annex version\n";
+}
+if ($words[0] eq 'git-annex') {
+	if (@words < 2) {
+		LOG "from $peer_info: REJ (insufficient git-annex argv)";
+		die "git-annex what?\n";
+	}
+	# Handle version similarly
+	if ($words[1] eq 'version') {
+		my @argv = splice(@words, 0, 2);
+		foreach (@words) {
+			# Do not invoke --help, as it execs less and
+			# "breaks" the user out of the controlled shell
+			# ONLY parse -h, only!
+			if ($_ eq '-h' || $_ eq '--help') {
+				push @argv, '-h';
+				last;
+			}
+			if ($_ eq '--no-build-options' || $_ eq '--build-options') {
+				push @argv, $_;
+			}
+			else {
+				LOG "from $peer_info: REG (bad git version usage)";
+				die "usage: git version [--[no]-build-options]\n";
+			}
+		}
+		exec_please($argv[0], @argv);
+	}
+}
+elsif (grep { $_ eq $words[0] } @other_ok) {
+	# These commands take <directory> as the first argument
+	if (grep { $_ eq $words[0] } qw(getacl setacl delacl)) {
+		unless (@words >= 2) {
+			LOG "from $peer_info: $words[0] takes at least one argument";
+			die "error: $words[0] takes at least one argument\n";
+		}
+		my $directory = check_directory($words[1]);
+		check_git_repository($directory);
+		$words[1] = $directory;
+		my $user_acl = getacl($user_id, $directory);
+		my $user_acf = parseacl($user_acl);
+		unless ($user_acf & S_OK) {
+			LOG "from $peer_info: acl=$user_acl $words[0] not super";
+			die "error: $user_id is not authorized to run ",
+				$words[0], " in ", stringify($directory),
+		       		" (S_OK)\n";
+		}
+		$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
+		$ENV{'STORE_META_REF'} = 'refs/info/rpi-self';
+	}
+	my $prog = shift @words;
+	my $exe = File::Spec->catfile('git-shell-commands', $prog);
+	# Shhh... we need to fool these guys into thinking
+	# that we called them with a bare name.  don't tell
+	# them they're not really in PATH or some virtual
+	# /usr/bin...
+	exec_please($exe, $prog, @words);
+}
+
+unless (grep { "git-$_" eq $words[0] } @git_ok) {
+	LOG "from $peer_info: ", stringify($words[0]), " is a BAD word";
+	die "invalid command: $words[0]\n";
+}
+if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-archive)) {
+	if (@words != 2) {
+		LOG "from $peer_info: wrong number of args for $words[0]\n";
+		die "usage: $words[0] <directory>\n";
+	}
+	my $directory = check_directory($words[1]);
+	check_git_repository($directory);
+	$words[1] = $directory;
+	my $user_acl = getacl($user_id, $directory);
+	my $user_acf = parseacl($user_acl);
+	eval {
+		if ($words[0] eq 'git-upload-pack') {
+			$user_acf & R_OK or die "$user_id is not authorized ",
+				"to read @{[stringify($directory)]} (R_OK)\n";
+		}
+		if ($words[0] eq 'git-receive-pack') {
+			$user_acf & (W_OK | A_OK) or die "$user_id is not authorized ",
+				"to push to @{[stringify($directory)]} (W_OK | A_OK)\n";
+		}
+		if ($words[0] eq 'git-upload-archive') {
+			$user_acf & X_OK or die "$user_id is not authorized ",
+				"to archive @{[stringify($directory)]} (X_OK)\n";
+		}
+		1;
+	} or do {
+		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
+		die $@;
+	};
+	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
+	exec_please($words[0], @words);
+}
+elsif ($words[0] eq 'git-annex-shell') {
+	# We ought to be less restrictive with git-annex-shell, since
+	# Git-annex is known to pass more arguments than it needs to
+	# (namely, to identify itself, git-annex often passes a --uuid
+	# argument.  All we need to do is treat $words[1] as the
+	# directory and see if the user has permission to push there.)
+	if (@words < 3) {
+		LOG "from $peer_info: wrong number of args for $words[0]\n";
+		die "usage: $words[0] <command> <directory> ...\n";
+	}
+	my $directory = check_directory($words[2], expandhome => 1);
+	check_git_repository($directory);
+	check_git_annex_repository($directory);
+	$words[2] = $directory;
+	my $user_acl = getacl($user_id, $directory);
+	my $user_acf = parseacl($user_acl);
+	eval {
+		unless ($user_acf & (R_OK | W_OK | A_OK)) {
+			die "$user_id is not authorized to run git-annex-shell\n";
+		}
+		1;
+	} or do {
+		LOG "from $peer_info: acl=$user_acl $words[0] DENY: $@";
+		die $@;
+	};
+	$ENV{'GIT_ANNEX_SHELL_READONLY'} = 1 unless $user_acf & (W_OK | A_OK);
+	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
+	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
+	my $prog = shift @words;
+	my $exe = File::Spec->catfile('git-shell-commands', $prog);
+	-f $exe && -x _ or $exe = $prog;
+	exec_please($exe, $prog, @words);
+}
+else {
+	LOG "from $peer_info: BUG (how did command $words[0] make it here?)";
+	DIE_DIE_DIE;
+}
+
+sub check_directory
+{
+	my ($dir, %opt) = @_;
+	if ($opt{'expandhome'}) {
+		my $name;
+		if (my $pwent = getpwuid($<)) {
+			$name = $pwent->name;
+		} else {
+			$name = $ENV{'USER'} || '';
+		}
+		# Git-annex thinks that i mean a ~user path
+		# when i write it that way? lmao fine. Just
+		# preserve it if we see that....
+		if ($dir =~ m!^/?~(/|$)!ng) {
+			# We are already home, so use that as a relative path.
+			$dir = substr $dir, pos($dir);
+		}
+	}
+	$dir =~ s{^/?~([^/]*)}{length $1 ? "usr/$1" : "pub"}e;
+	if ($dir =~ m!^/!) {
+		LOG "from $peer_info: absolute path";
+		die "error: absolute path\n";
+	}
+	my @raw = split '/', $dir;
+	my @dir = ();
+	my $num = 0;
+	foreach my $seg (@raw) {
+		unless (length $seg) { next; }
+		if ($seg eq '.') { next; }
+		if ($seg eq '..') {
+			unless (@dir) {
+				LOG "from $peer_info: directory traversal\n";
+				die "error: too many ..\n";
+			}
+			pop @dir; next;
+		}
+		my $useg;
+		unless (eval { $useg = decode("UTF-8", $seg); 1 }) {
+			LOG "from $peer_info: path is not UTF-8\n";
+			die "error: directory has malformed UTF-8\n";
+		}
+		if ($useg =~ /[\000-\x19\x7f]/) {
+			LOG "from $peer_info: path has dirty controls\n";
+			die "error: ASCII controls found in directory\n";;
+		}
+		push @dir, $useg;
+	} continue {
+		++$num;
+	}
+	# XXX: this implies that server must run in a UTF-8 locale.
+	my $rawpath = join '/', @dir;
+	if (!length $rawpath) {
+		LOG "from $peer_info: empty path requested???\n";
+		die "error: empty directory path\n";
+	}
+	encode("UTF-8", $rawpath);
+}
+
+sub check_git_repository
+{
+	my $dir = shift;
+	unless (
+		-e File::Spec->catfile($dir, 'HEAD') &&
+		-e File::Spec->catfile($dir, 'config') &&
+		-e File::Spec->catfile($dir, 'objects')
+	) {
+		$@ = "error: not a git repository: " . stringify($dir);
+		LOG "from $peer_info: $@";
+		die "$@\n";
+	}
+}
+
+sub check_git_annex_repository
+{
+	my $dir = shift;
+	unless (-e File::Spec->catfile($dir, 'annex')) {
+		$@ = "error: not a git-annex repository: " . stringify($dir);
+		LOG "from $peer_info: $@";
+		die "$@\n";
+	}
+}
+
+sub getacl {
+	my ($uid, $dir) = @_;
+	my $acl;
+	local $ENV{'GIT_DIR'} = $dir;
+	$acl = try_xpipe('git', 'config', "shell.$uid.permission");
+	defined $acl or $acl = try_xpipe('git', 'config', "shell.permission");
+	defined $acl or $acl = '';
+	chomp $acl;
+	return $acl;
+}
+
+sub parseacl {
+	my $acl = shift;
+	my $flags = 0;
+	# Case matters
+	$flags |= R_OK * !!($acl =~ /r/);
+	$flags |= W_OK * !!($acl =~ /w/);
+	$flags |= X_OK * !!($acl =~ /x/);
+	$flags |= A_OK * !!($acl =~ /a/);
+	$flags |= S_OK * !!($acl =~ /s/);
+	return $flags;
+}
+
+sub try_xpipe
+{
+	local ($.);
+	local $SIG{'PIPE'} = 'IGN';  # stfu sigpipe <3
+	my ($ret, @ret);
+	my $exe = shift;
+eval {
+	my $chld;
+	if ($] < 5.006) {
+		require Symbol;
+		$chld = Symbol::gensym();
+	}
+	open $chld, '-|', $exe, @_ or die "$exe: fork error: $!\n";
+	{
+		local $! = 0;
+		if (wantarray) { @ret = <$chld> } else { $ret = <$chld> }
+		$! and die "$exe: read error at line $.: $!\n";
+	}
+	unless (close $chld) {
+		die "$exe error: wstat $? (code @{[$? >> 8]})\n";
+	}
+}; #or LOG "[DEBUG] xpipe: $@";
+	#LOG "[DEBUG] xpipe: ret " => stringify(wantarray ? \@ret : $ret);
+	wantarray ? @ret : $ret;
+}

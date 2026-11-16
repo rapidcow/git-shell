@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+if [ $# -ne 0 ]; then
+	echo >&2 "error: Sorry, but $0 with arguments is not implemented"
+	exit 1
+fi
+exec locale
