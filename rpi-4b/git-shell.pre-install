@@ -17,10 +17,16 @@
 # ownership is fixed up there instead of baked in at build time).
 if ! id git >/dev/null 2>&1; then
 	addgroup -S git
+	#
+	# You need a GECOS since the post-receive hook needs a
+	# name to commit under.  git config --global user.name
+	# is another method but I don't like it.
+	#
 	adduser -S -D -H \
 		-h /var/db/git \
 		-s /srv/git/bin/sh \
 		-G git \
+		-g 'Git Daemon' \
 		git
 	# adduser -D leaves the shadow entry locked ("!"), which Alpine's
 	# non-PAM openssh treats as "deny all logins", pubkey included.
