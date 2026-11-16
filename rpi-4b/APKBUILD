@@ -1,6 +1,5 @@
-# Contributor: Ethan Meng <ethanymg@gmail.com>
-# Maintainer: Ethan Meng <ethanymg@gmail.com>
-pkgname=git-shell-rpi4b
+# Maintainer: Nobody <devnull@localhost.invalid>
+pkgname=git-shell
 pkgver=2026.11.16
 pkgrel=0
 pkgdesc="Custom git-shell, ACL tools and repo meta-ref hooks for RPi-4B"
