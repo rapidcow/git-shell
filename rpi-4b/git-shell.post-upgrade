@@ -5,10 +5,10 @@
 # on first install.
 chown git:git /var/db/git /var/log/git /var/log/git/annex
 # chown drops the setuid bit, so re-apply the mode afterwards.
-chown git:git /usr/local/sbin/git-shell
-chmod 4750 /usr/local/sbin/git-shell
+chown git:git /usr/local/sbin/gish
+chmod 4750 /usr/local/sbin/gish
 # chown drops the setuid bit, so re-apply the mode afterwards.
-chown git:git /usr/local/sbin/git-shell
-chmod 4750 /usr/local/sbin/git-shell
+chown git:git /usr/local/sbin/gish
+chmod 4750 /usr/local/sbin/gish
 
 exit 0

@@ -1,15 +1,15 @@
 #!/bin/sh
-# By the time this runs, git-shell-rpi4b.pre-install has already
+# By the time this runs, git-shell.pre-install has already
 # created the "git" user on *this* system (with whatever uid/gid it
 # actually gets here -- not necessarily the uid baked into the
 # package at build time).  Now that it exists, claim the directories
 # this package shipped root-owned.
 chown git:git /var/db/git /var/log/git /var/log/git/annex
 # chown drops the setuid bit, so re-apply the mode afterwards.
-chown git:git /usr/local/sbin/git-shell
-chmod 4750 /usr/local/sbin/git-shell
+chown git:git /usr/local/sbin/gish
+chmod 4750 /usr/local/sbin/gish
 # chown drops the setuid bit, so re-apply the mode afterwards.
-chown git:git /usr/local/sbin/git-shell
-chmod 4750 /usr/local/sbin/git-shell
+chown git:git /usr/local/sbin/gish
+chmod 4750 /usr/local/sbin/gish
 
 exit 0
