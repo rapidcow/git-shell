@@ -102,6 +102,12 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	/*
+	 * getpwuid() and getpwnam() share one static buffer on musl, so take
+	 * what we need from the caller before looking up git.
+	 */
+	char *name = gecos_name(caller);
+
 	struct passwd *git = getpwnam(GIT_USER);
 	if (!git) {
 		fprintf(stderr, "%s: no such user: %s\n", getprogname(), GIT_USER);
@@ -113,8 +119,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	/* Copy everything we need out of static passwd buffers up front. */
-	char *name = gecos_name(caller);
+	/* Same for git's home: copy it out of the static passwd buffer. */
 	char *home = strdup(git->pw_dir);
 	if (!name || !home) {
 		perror(getprogname());
