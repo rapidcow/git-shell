@@ -18,7 +18,7 @@ depends="
 	perl
 	perl-encode-locale
 	perl-net-dns
-	perl-rdkw-ipc-unix
+	perl-ipc-unix
 	python3
 	"
 makedepends="build-base"
