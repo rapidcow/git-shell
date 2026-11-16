@@ -302,12 +302,11 @@ NOADDR
 	my $user = getpwnam($username);
 	my $name = do {
 		my $out = `git config --global user.name`;
-		$out =~ s/^\s+|\s+$// if $out;
+		$out =~ s/^\s+|\s+$//g if $out;
 		$out;
 	} || ($user->gecos ? do {
-		my $gecko = $user->gecos;
-		my $before = index ',', $gecko;
-		substr($gecko, 0, $before)
+		# full name is the GECOS up to the first comma, if any
+		(split /,/, $user->gecos, 2)[0];
 	} : $username);  # (fallback)
 
 	($name, $email);
