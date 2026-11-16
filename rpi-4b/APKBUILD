@@ -39,6 +39,13 @@ prepare() {
 	default_prepare
 	mkdir -p "$builddir"
 	cp -a "$startdir"/srv "$builddir"/
+
+	# bin/sh is the SSH ForceCommand for every git push/pull, so it
+	# must not resolve `perl` off of whatever $PATH it inherits --
+	# pin it to the real system perl. Done here, on the staged copy,
+	# rather than editing the source's `#!/usr/bin/env perl` directly.
+	sed -i '1s,^#!/usr/bin/env perl$,#!/usr/bin/perl,' \
+		"$builddir"/srv/git/bin/sh
 }
 
 build() {
