@@ -1,7 +1,7 @@
 # Maintainer: Nobody <devnull@localhost.invalid>
 pkgname=git-shell
 pkgver=2026.11.16
-pkgrel=0
+pkgrel=1
 pkgdesc="Custom git-shell, ACL tools and repo meta-ref hooks for RPi-4B"
 # TODO: fill in -- a private/internal URL is fine, this is never
 # fetched from, just metadata. Left unset deliberately rather than
@@ -28,7 +28,7 @@ pkggroups="git"
 # !fhs: this package deliberately installs under /srv (BSD-style
 # layout, see the commit message / PR for why); abuild's postcheck
 # otherwise hard-errors on that by default.
-options="!check !fhs"
+options="!check !fhs suid"
 
 # There is nothing to fetch: this is built straight from the
 # checked-out tree that this APKBUILD lives in.
@@ -39,6 +39,8 @@ prepare() {
 	default_prepare
 	mkdir -p "$builddir"
 	cp -a "$startdir"/srv "$builddir"/
+	cp "$startdir"/git-shell.c "$builddir"/
+	cp "$startdir"/git-shell.c "$builddir"/
 
 	# bin/sh is the SSH ForceCommand for every git push/pull, so it
 	# must not resolve `perl` off of whatever $PATH it inherits --
@@ -51,6 +53,7 @@ prepare() {
 build() {
 	cd "$builddir"
 	make -C srv/git/git-shell-commands
+	${CC:-cc} ${CFLAGS:--O2} -Wall -Wextra $LDFLAGS -o git-shell git-shell.c
 }
 
 package() {
@@ -88,6 +91,16 @@ package() {
 		srv/git/template/hooks/update \
 		"$pkgdir"/srv/git/template/hooks/
 	install -m 0644 srv/git/template/info/exclude "$pkgdir"/srv/git/template/info/
+
+	# --- /usr/local/sbin/git-shell: setuid-git launcher ---
+	# Shipped root:root 4750; post-install/post-upgrade hand it to
+	# git:git (the chown has to come first, it clears the setuid bit).
+	install -D -m 4750 git-shell "$pkgdir"/usr/local/sbin/git-shell
+
+	# --- /usr/local/sbin/git-shell: setuid-git launcher ---
+	# Shipped root:root 4750; post-install/post-upgrade hand it to
+	# git:git (the chown has to come first, it clears the setuid bit).
+	install -D -m 4750 git-shell "$pkgdir"/usr/local/sbin/git-shell
 
 	# --- /var/db/git: the git user's new $HOME (mutable: repos, .ssh) ---
 	# Owned by root:root here on purpose -- the uid/gid this package

@@ -1,0 +1,153 @@
+/*
+ * git-shell -- setuid-git launcher.
+ *
+ * Installed as /usr/local/sbin/git-shell, owned by git:git, mode 4750,
+ * so only members of the git group can run it at all.  It becomes the
+ * git user with a clean environment:
+ *
+ *   git-shell            drops into an interactive /usr/bin/ash
+ *   git-shell CMD ARGS   runs CMD ARGS
+ *
+ * HOME/USER/LOGNAME are those of git; the caller's identity survives
+ * only as GIT_AUTHOR_NAME / GIT_COMMITTER_NAME (their GECOS name), so
+ * commits made from the shell are still attributed to them.
+ *
+ * This is for convenience, not a security boundary: the caller is
+ * already trusted enough to be in the git group.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <grp.h>
+#include <pwd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define GIT_USER "git"
+#define SHELL_PATH "/usr/bin/ash"
+#define SANE_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+/* Variables worth carrying over from the caller's environment. */
+static const char *const keep_exact[] = {
+	"TERM", "COLORTERM", "TZ", "LANG", "LANGUAGE",
+	"SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT",
+	NULL
+};
+
+static int keep_var(const char *name)
+{
+	for (const char *const *k = keep_exact; *k; k++)
+		if (strcmp(name, *k) == 0)
+			return 1;
+	return strncmp(name, "LC_", 3) == 0;
+}
+
+static int in_group(gid_t gid)
+{
+	int n = getgroups(0, NULL);
+	if (n < 0)
+		return 0;
+	gid_t *list = malloc((n + 1) * sizeof *list);
+	if (!list)
+		return 0;
+	n = getgroups(n, list);
+	int found = getgid() == gid;
+	for (int i = 0; i < n && !found; i++)
+		found = list[i] == gid;
+	free(list);
+	return found;
+}
+
+/* Copy the GECOS full name (up to the first comma) of the caller. */
+static char *gecos_name(const struct passwd *pw)
+{
+	const char *g = pw->pw_gecos;
+	if (!g || !*g || *g == ',')
+		return strdup(pw->pw_name);
+	size_t len = strcspn(g, ",");
+	char *name = strndup(g, len);
+	/* Name containing a '&' would, per passwd(5), expand to the login. */
+	return name;
+}
+
+int main(int argc, char *argv[])
+{
+	struct passwd *caller = getpwuid(getuid());
+	if (!caller) {
+		fprintf(stderr, "git-shell: unknown caller uid %u\n", getuid());
+		return 1;
+	}
+
+	struct passwd *git = getpwnam(GIT_USER);
+	if (!git) {
+		fprintf(stderr, "git-shell: no such user: %s\n", GIT_USER);
+		return 1;
+	}
+
+	if (getuid() != 0 && !in_group(git->pw_gid)) {
+		fprintf(stderr, "git-shell: you are not in group %s\n", GIT_USER);
+		return 1;
+	}
+
+	/* Copy everything we need out of static passwd buffers up front. */
+	char *name = gecos_name(caller);
+	char *home = strdup(git->pw_dir);
+	if (!name || !home) {
+		perror("git-shell");
+		return 1;
+	}
+
+	/* Snapshot the variables to keep before wiping the environment. */
+	struct { char *name, *value; } saved[32];
+	size_t nsaved = 0;
+	for (char **e = environ; e && *e && nsaved < sizeof saved / sizeof *saved; e++) {
+		size_t len = strcspn(*e, "=");
+		if (!(*e)[len])
+			continue;
+		char *n = strndup(*e, len);
+		if (n && keep_var(n)) {
+			saved[nsaved].name = n;
+			saved[nsaved].value = strdup(*e + len + 1);
+			nsaved++;
+		} else {
+			free(n);
+		}
+	}
+
+	/* Become git: group first, while we still can. */
+	if (initgroups(GIT_USER, git->pw_gid) != 0 ||
+	    setresgid(git->pw_gid, git->pw_gid, git->pw_gid) != 0 ||
+	    setresuid(git->pw_uid, git->pw_uid, git->pw_uid) != 0) {
+		perror("git-shell: cannot become " GIT_USER);
+		return 1;
+	}
+
+	clearenv();
+	for (size_t i = 0; i < nsaved; i++)
+		setenv(saved[i].name, saved[i].value, 1);
+	setenv("HOME", home, 1);
+	setenv("USER", GIT_USER, 1);
+	setenv("LOGNAME", GIT_USER, 1);
+	setenv("SHELL", SHELL_PATH, 1);
+	setenv("PATH", SANE_PATH, 1);
+	setenv("GIT_AUTHOR_NAME", name, 1);
+	setenv("GIT_COMMITTER_NAME", name, 1);
+
+	umask(022);
+
+	/* Stay in the caller's cwd if git can reach it, else go home. */
+	if (access(".", X_OK) != 0 && chdir(home) != 0)
+		chdir("/");
+
+	if (argc > 1) {
+		execvp(argv[1], argv + 1);
+		fprintf(stderr, "git-shell: %s: %s\n", argv[1], strerror(errno));
+		return errno == ENOENT ? 127 : 126;
+	}
+
+	execl(SHELL_PATH, "ash", (char *)NULL);
+	fprintf(stderr, "git-shell: %s: %s\n", SHELL_PATH, strerror(errno));
+	return 126;
+}
