@@ -27,7 +27,7 @@
 
 #define GIT_USER "git"
 #define SHELL_PATH "/usr/bin/ash"
-#define SANE_PATH "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+#define SANE_PATH "/srv/git/bin:/srv/git/git-shell-commands:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 /* Variables worth carrying over from the caller's environment. */
 static const char *const keep_exact[] = {
