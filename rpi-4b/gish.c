@@ -165,15 +165,18 @@ int main(int argc, char *argv[])
 
 	umask(022);
 
-	/* Stay in the caller's cwd if git can reach it, else go home. */
-	if (access(".", X_OK) != 0 && chdir(home) != 0)
-		chdir("/");
-
 	if (argc > 1) {
+		/* Stay in the caller's cwd if git can reach it, else go home. */
+		if (access(".", X_OK) != 0 && chdir(home) != 0)
+			chdir("/");
 		execvp(argv[1], argv + 1);
 		fprintf(stderr, "%s: %s: %s\n", getprogname(), argv[1], strerror(errno));
 		return errno == ENOENT ? 127 : 126;
 	}
+
+	/* The interactive shell starts in git's home, wherever passwd says. */
+	if (chdir(home) != 0)
+		chdir("/");
 
 	execl(SHELL_PATH, "ash", (char *)NULL);
 	fprintf(stderr, "%s: %s: %s\n", getprogname(), SHELL_PATH, strerror(errno));
