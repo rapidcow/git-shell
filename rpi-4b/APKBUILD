@@ -1,0 +1,108 @@
+# Contributor: Ethan Meng <ethanymg@gmail.com>
+# Maintainer: Ethan Meng <ethanymg@gmail.com>
+pkgname=git-shell-rpi4b
+pkgver=2026.11.16
+pkgrel=0
+pkgdesc="Custom git-shell, ACL tools and repo meta-ref hooks for RPi-4B"
+# TODO: fill in -- a private/internal URL is fine, this is never
+# fetched from, just metadata. Left unset deliberately rather than
+# guessed; abuild's sanity check may reject an empty url.
+url="TODO"
+arch="all"
+license="custom"
+depends="
+	bash
+	coreutils
+	git>=2.46.0
+	musl-locales
+	openssh-client
+	perl
+	perl-encode-locale
+	perl-net-dns
+	perl-rdkw-ipc-unix
+	python3
+	"
+makedepends="build-base"
+install="$pkgname.pre-install $pkgname.post-install $pkgname.post-upgrade"
+pkgusers="git"
+pkggroups="git"
+# !fhs: this package deliberately installs under /srv (BSD-style
+# layout, see the commit message / PR for why); abuild's postcheck
+# otherwise hard-errors on that by default.
+options="!check !fhs"
+
+# There is nothing to fetch: this is built straight from the
+# checked-out tree that this APKBUILD lives in.
+source=""
+builddir="$srcdir/$pkgname-$pkgver"
+
+prepare() {
+	default_prepare
+	mkdir -p "$builddir"
+	cp -a "$startdir"/srv "$builddir"/
+}
+
+build() {
+	cd "$builddir"
+	make -C srv/git/git-shell-commands
+}
+
+package() {
+	cd "$builddir"
+
+	# --- /srv/git: the installed, root-owned, read-only tree ---
+	install -d -m 0755 \
+		"$pkgdir"/srv/git/bin \
+		"$pkgdir"/srv/git/git-shell-commands \
+		"$pkgdir"/srv/git/template/hooks \
+		"$pkgdir"/srv/git/template/info
+
+	install -m 0755 \
+		srv/git/bin/ANON_sh srv/git/bin/init srv/git/bin/post-receive \
+		srv/git/bin/setacl srv/git/bin/sh srv/git/bin/store-meta \
+		srv/git/bin/update \
+		"$pkgdir"/srv/git/bin/
+
+	install -m 0755 \
+		srv/git/git-shell-commands/id \
+		srv/git/git-shell-commands/delacl \
+		srv/git/git-shell-commands/getacl \
+		srv/git/git-shell-commands/git-annex-shell \
+		srv/git/git-shell-commands/locale \
+		srv/git/git-shell-commands/myip \
+		srv/git/git-shell-commands/setacl \
+		srv/git/git-shell-commands/whoami \
+		"$pkgdir"/srv/git/git-shell-commands/
+
+	install -m 0644 srv/git/template/description "$pkgdir"/srv/git/template/
+	install -m 0755 \
+		srv/git/template/hooks/post-receive \
+		srv/git/template/hooks/post-update \
+		srv/git/template/hooks/pre-update \
+		srv/git/template/hooks/update \
+		"$pkgdir"/srv/git/template/hooks/
+	install -m 0644 srv/git/template/info/exclude "$pkgdir"/srv/git/template/info/
+
+	# --- /var/db/git: the git user's new $HOME (mutable: repos, .ssh) ---
+	# Owned by root:root here on purpose -- the uid/gid this package
+	# is built with is not guaranteed to be the one $pkgname.pre-install
+	# ends up allocating for "git" on the target system, so
+	# $pkgname.post-install (and .post-upgrade) chown this -- and
+	# /var/log/git -- there, once that account actually exists.
+	install -d -m 0750 "$pkgdir"/var/db/git
+
+	# Repos restored under the old layout still have hooks saying
+	# `~/bin/update` / `~/bin/post-receive` (HOME used to be /srv/git).
+	# Keep those working under the new HOME without having to
+	# re-copy every repo's hooks by hand.  Left root-owned like its
+	# target, so it doesn't fall under the git-owned /var/db/git
+	# chown (chown on a directory is not recursive into its entries'
+	# ownership here, only -R would reach the symlink itself, and we
+	# deliberately never -R).
+	ln -s /srv/git/bin "$pkgdir"/var/db/git/bin
+
+	# --- /var/log/git{,/annex}: required or every SSH session dies
+	# inside bin/sh's LOG() / git-annex-shell's logging.FileHandler ---
+	install -d -m 0750 "$pkgdir"/var/log/git
+	install -d -m 0750 "$pkgdir"/var/log/git/annex
+}

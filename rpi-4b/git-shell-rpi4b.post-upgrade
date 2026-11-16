@@ -1,0 +1,8 @@
+#!/bin/sh
+# Same body as post-install: apk re-applies the package's own
+# root:root modes to /var/db/git and /var/log/git{,/annex} on every
+# upgrade, so the chown has to happen again each time too, not just
+# on first install.
+chown git:git /var/db/git /var/log/git /var/log/git/annex
+
+exit 0

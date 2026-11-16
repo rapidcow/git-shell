@@ -475,10 +475,10 @@ my @other_ok = grep {
 } do {
 	my @ok;
 	my $dh;
-	opendir $dh, 'git-shell-commands' and
+	opendir $dh, '/srv/git/git-shell-commands' and
 	@ok = File::Spec->no_upwards(readdir $dh);
 	closedir($dh) if $dh;
-	grep { -f File::Spec->catfile('git-shell-commands', $_) && -x _ } @ok;
+	grep { -f File::Spec->catfile('/srv/git/git-shell-commands', $_) && -x _ } @ok;
 };
 my @git_ok = qw(version upload-pack receive-pack upload-archive annex-version annex-shell);
 
@@ -595,7 +595,7 @@ elsif (grep { $_ eq $words[0] } @other_ok) {
 		$ENV{'STORE_META_REF'} = 'refs/info/rpi-self';
 	}
 	my $prog = shift @words;
-	my $exe = File::Spec->catfile('git-shell-commands', $prog);
+	my $exe = File::Spec->catfile('/srv/git/git-shell-commands', $prog);
 	# Shhh... we need to fool these guys into thinking
 	# that we called them with a bare name.  don't tell
 	# them they're not really in PATH or some virtual
@@ -667,7 +667,7 @@ elsif ($words[0] eq 'git-annex-shell') {
 	$ENV{'GIT_ANNEX_SHELL_APPENDONLY'} = 1 unless $user_acf & W_OK;
 	$ENV{'REMOTE_USER_PERMISSION'} = $user_acl;
 	my $prog = shift @words;
-	my $exe = File::Spec->catfile('git-shell-commands', $prog);
+	my $exe = File::Spec->catfile('/srv/git/git-shell-commands', $prog);
 	-f $exe && -x _ or $exe = $prog;
 	exec_please($exe, $prog, @words);
 }

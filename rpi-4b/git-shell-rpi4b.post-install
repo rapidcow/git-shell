@@ -1,0 +1,9 @@
+#!/bin/sh
+# By the time this runs, git-shell-rpi4b.pre-install has already
+# created the "git" user on *this* system (with whatever uid/gid it
+# actually gets here -- not necessarily the uid baked into the
+# package at build time).  Now that it exists, claim the directories
+# this package shipped root-owned.
+chown git:git /var/db/git /var/log/git /var/log/git/annex
+
+exit 0

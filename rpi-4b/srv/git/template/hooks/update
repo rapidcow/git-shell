@@ -1,2 +1,2 @@
 #!/bin/sh
-exec ~/bin/update
+exec /srv/git/bin/update "$@"

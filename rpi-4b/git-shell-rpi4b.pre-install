@@ -1,0 +1,31 @@
+#!/bin/sh
+# Create the "git" system user/group this package's files are meant
+# to run as, if it doesn't already exist.  Only touches a *new*
+# account -- never re-runs adduser/chpasswd on an existing one, so a
+# reinstall/upgrade can't clobber whatever the admin has since done
+# to this account.
+#
+# Login shell is the custom git-shell wrapper (srv/git/bin/sh).
+# NOTE: a login shell alone is not enough for sshd to land SSH
+# commands there with SSH_ORIGINAL_COMMAND intact -- that also needs
+# `ForceCommand /srv/git/bin/sh` (or `command=...` in
+# authorized_keys) plus `ExposeAuthInfo yes` in sshd_config, since
+# bin/sh reads $SSH_USER_AUTH. This script does not touch sshd_config.
+#
+# Home is /var/db/git; -H skips creating it since package() ships
+# the directory itself (see git-shell-rpi4b.post-install for why
+# ownership is fixed up there instead of baked in at build time).
+if ! id git >/dev/null 2>&1; then
+	addgroup -S git
+	adduser -S -D -H \
+		-h /var/db/git \
+		-s /srv/git/bin/sh \
+		-G git \
+		git
+	# adduser -D leaves the shadow entry locked ("!"), which Alpine's
+	# non-PAM openssh treats as "deny all logins", pubkey included.
+	# Give it a "no password, but not locked" hash instead.
+	echo 'git:*' | chpasswd -e
+fi
+
+exit 0

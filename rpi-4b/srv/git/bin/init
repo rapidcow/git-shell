@@ -47,7 +47,7 @@ Or unset GIT_AUTHOR_NAME to make sure a meta-ref won't be created.
 LECTURE
 descr="${descr#NAMED-}"
 if [ "$branch" != master ]; then opt="$opt -b $branch"; fi
-( set -x; git init --bare $opt --template=$HOME/template "$1"; )
+( set -x; git init --bare $opt --template=/srv/git/template "$1"; )
 [ -n "$GIT_AUTHOR_NAME" ] || { cat <<\ADVICE >&2; exit; }
 Don't know who you are so I won't set-up a meta-ref.
 
@@ -56,4 +56,4 @@ If this was not your intent, export GIT_AUTHOR_NAME.
 Undo this operation with `rm -r !$'.
 ADVICE
 [ -n "$descr" ] && printf '%s\n' "$descr" | ( set -x; tee "$1"/description; ) | sed s/^/'tee> '/ >&2
-( set -x; store-meta -m 'init RPi meta-ref' "$1" refs/info/rpi-self; )
+( set -x; /srv/git/bin/store-meta -m 'init RPi meta-ref' "$1" refs/info/rpi-self; )

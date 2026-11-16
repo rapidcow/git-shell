@@ -42,7 +42,7 @@ GetOptions(
 	'bin=s' => \my $bin,
 	'ref=s' => \my $ref,
 ) or die "usage: $0 [--bin PATH] [--ref NAME]\n";
-my $Bin = $bin || 'store-meta';
+my $Bin = $bin || '/srv/git/bin/store-meta';
 my $Ref = $ref || 'refs/info/self';
 
 defined $ENV{GIT_DIR} or die "define GIT_DIR\n";

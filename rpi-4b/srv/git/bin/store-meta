@@ -28,9 +28,7 @@ use constant st_size => 7;
 use constant st_mtime => 9;
 # helps from perlcheat(1) :^)
 
-use FindBin;
-use lib $FindBin::RealBin;
-use IPC::Unix;
+use RdKw::IPC::Unix;
 
 use Getopt::Long qw(GetOptions);
 Getopt::Long::Configure qw( gnu_compat bundling permute no_getopt_compat );
@@ -91,39 +89,36 @@ unless (@mesg) {
 }
 chomp @mesg;
 
-my $me = IPC::Unix->new(
-	exe => 'git',
-	env => {
-		  GIT_DIR => $repo,
-		( GIT_AUTHOR_NAME => 'utils/store-meta' )
-		  x! (exists $ENV{'GIT_AUTHOR_NAME'}),
-	},
-);
+# Silences stderr on calls that tolerate non-zero exit (cat-file -s, etc).
+open my $null, '+>', '/dev/null' or die "open /dev/null: $!\n";
+
+my $me = RdKw::IPC::Unix->new('git');
+$me->setenv(GIT_DIR => $repo);
+$me->setenv(GIT_AUTHOR_NAME => 'utils/store-meta') unless exists $ENV{'GIT_AUTHOR_NAME'};
+$me->unsetenv('TERM');  # a dumb terminal (every spawned child gets this)
+
 my $to = $target || $ENV{'STORE_META_REF'} || 'refs/info/self';
 $from ||= $to;
 
 HOOK:
 foreach my $try_me (qw( sm-hooks hooks )) {
-	my $pre_update = File::Spec->catfile(
-		$me->{'env'}->{'GIT_DIR'}, $try_me, 'pre-update'
-	);
+	my $pre_update = File::Spec->catfile($repo, $try_me, 'pre-update');
 	if (-f $pre_update && -x _) {
-		IPC::Unix->new(
-			exe => File::Spec->catfile($try_me, 'pre-update'),
-			cwd => $me->{'env'}->{'GIT_DIR'},
-			env => { GIT_DIR => undef },
-		)->run->ok;
+		RdKw::IPC::Unix->new(File::Spec->catfile($try_me, 'pre-update'))
+			->chdir($repo)->unsetenv('GIT_DIR')->unsetenv('TERM')
+			->spawn->wait->ok;
 		last HOOK;
 	}
 }
 
 my $parent = do {
-	my $chld = $me->pipe(
-		qw(rev-parse --quiet --verify) => $from,
-		{ no => [qw(STDIN)] }
-	);
-	my $head = readline $chld->{'stdout'};
-	my $exit = $chld->reap >> 8;
+	my $chld = $me->new->set(qw(rev-parse --quiet --verify), $from)
+		->dup(">|", my $head_fh);
+	$chld->spawn;
+	my $head = readline $head_fh;
+	close $head_fh;
+	$chld->wait;
+	my $exit = $chld->error >> 8;
 	# fatal error (such as "not a git repository")
 	die "git died with exit status $exit; stopped" if $exit == 128;
 	chomp $head if $head;
@@ -235,20 +230,16 @@ my $commit = mkobj($me, 'commit', sub {
 	}
 	close $in;
 });
-$me->run(qw( update-ref ), $to, $commit)->ok unless $nono;
+$me->new->set(qw( update-ref ), $to, $commit)->spawn->wait->ok unless $nono;
 print "update $commit $to\n" unless $quiet;
 
 HOOK:
 foreach my $try_me (qw( sm-hooks hooks )) {
-	my $post_update = File::Spec->catfile(
-		$me->{'env'}->{'GIT_DIR'}, $try_me, 'post-update'
-	);
+	my $post_update = File::Spec->catfile($repo, $try_me, 'post-update');
 	if (-f $post_update && -x _) {
-		IPC::Unix->new(
-			exe => File::Spec->catfile($try_me, 'post-update'),
-			cwd => $me->{'env'}->{'GIT_DIR'},
-			env => { GIT_DIR => undef },
-		)->run->ok;
+		RdKw::IPC::Unix->new(File::Spec->catfile($try_me, 'post-update'))
+			->chdir($repo)->unsetenv('GIT_DIR')->unsetenv('TERM')
+			->spawn->wait->ok;
 		last HOOK;
 	}
 }
@@ -260,8 +251,9 @@ sub hashent
 	my @stat = lstat $file_path or die "lstat $file_path: $!";
 	if (-d _) {
 		opendir(my $dh, $file_path) or die "opendir $file_path: $!";
-		my $chld = $me->pipe(qw(mktree -z));
-		my ($wtr, $rdr) = @$chld{qw(stdin stdout)};
+		my $chld = $me->new->set(qw(mktree -z))
+			->dup("<|", my $wtr)->dup(">|", my $rdr);
+		$chld->spawn;
 		my $wrtln = sub {
 			#my ($mode, $type, $hash, $name) = @_;
 			local $/ = "\0";
@@ -347,14 +339,26 @@ sub hashent
 		}
 		close $wtr;
 		my $hash = <$rdr>;
+		close $rdr;
+		$chld->wait;
 		$chld->ok;
 		chomp $hash;
 
 		# The tree size is something "useful", i guess...
-		$chld = $me->call(qw(--literal-pathspecs cat-file -s) => $hash, { plz => ['STDERR'] });
-		$chld->{'stderr'}->close;  # swallowed by the void
-		my $size = $chld->{'stdout'}->getline;
-		if ($chld->ok) {
+		#
+		# NOTE: the mode string must be a fresh scalar on every call --
+		# RdKw::IPC::Unix::dup() never resets pos() on the mode token
+		# when fh0 is given as an explicit glob ref (as \*STDERR is
+		# here), so re-using the very same literal across this loop's
+		# recursive calls corrupts its \G match after the first use.
+		my $stderr_to_null = ">&";
+		my $size_chld = $me->new->set(qw(--literal-pathspecs cat-file -s), $hash)
+			->dup(">|", my $size_fh)->dup(\*STDERR, $stderr_to_null, $null);
+		$size_chld->spawn;
+		my $size = $size_fh->getline;
+		close $size_fh;
+		$size_chld->wait;
+		if ($size_chld->error == 0) {
 			chomp $size;
 		} else {
 			$size = '-';
@@ -370,16 +374,17 @@ sub mkobj
 	local $/;
 	my ($me, $type, $file, $grep) = @_;
 	my $iscb = UNIVERSAL::isa($file, 'CODE');
-	my ($chld, $hash);
 	my @HOBJ_ARGS = (qw(hash-object -w), '-t' => $type);
+	my ($chld, $cin, $cout);
 	if ($iscb || $grep) {
-		$chld = $me->pipe(@HOBJ_ARGS, '--stdin');
+		$chld = $me->new->set(@HOBJ_ARGS, '--stdin')
+			->dup("<|", $cin)->dup(">|", $cout);
+		$chld->spawn;
 		if ($iscb) {
 			$/ = $LF;
-			$file->(@$chld{qw(stdin stdout)});
+			$file->($cin, $cout);
 		}
 		else {
-			my $cin = $chld->{'stdin'};
 			open my $fh, "<", $file or die "open $file: $!\n";
 			binmode $fh;
 			$/ = $LF;
@@ -391,21 +396,28 @@ sub mkobj
 		}
 	}
 	else {
-		$chld = $me->call(@HOBJ_ARGS, '--no-filters', '--', $file);
+		$chld = $me->new->set(@HOBJ_ARGS, '--no-filters', '--', $file)
+			->dup(">|", $cout);
+		$chld->spawn;
 	}
 	$/ = "\n";
-	$chld->{'stdin'}->close;
-	$hash = $chld->{'stdout'}->getline;
-	$chld->ok;  chomp $hash;   $hash;
+	close $cin if defined $cin;
+	my $hash = $cout->getline;
+	close $cout;
+	$chld->wait;
+	$chld->ok;
+	chomp $hash;   $hash;
 }
 
 sub pipehead
 {
 	my $me = shift;
-	my $chld = $me->call(@_);
+	my $chld = $me->new->set(@_)->dup(">|", my $out);
+	$chld->spawn;
 	local $/ = "\n";
-	my $line = $chld->{'stdout'}->getline;
-	$chld->{'stdout'}->close; $chld->ok;
+	my $line = $out->getline;
+	close $out;
+	$chld->wait; $chld->ok;
 	chomp $line;
 	$line;
 }
@@ -443,9 +455,13 @@ sub forment
 	unless ($git_hash_wd) {
 		# Normally we can only use the empty tree as it always exists.
 		# Luckily, we have a tree!  So we can just use that instead.
-		my $chld = $me->call(qw(rev-parse --quiet --short --verify), $tree->[0]->[3]);
-		my $line = $chld->{'stdout'}->getline;
-		if ($chld->reap == 0) {
+		my $chld = $me->new->set(qw(rev-parse --quiet --short --verify), $tree->[0]->[3])
+			->dup(">|", my $out);
+		$chld->spawn;
+		my $line = $out->getline;
+		close $out;
+		$chld->wait;
+		if ($chld->error == 0) {
 			chomp $line;
 			$git_hash_wd = length $line;
 		}
