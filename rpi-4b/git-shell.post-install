@@ -5,11 +5,8 @@
 # package at build time).  Now that it exists, claim the directories
 # this package shipped root-owned.
 chown git:git /var/db/git /var/log/git /var/log/git/annex
-# chown drops the setuid bit, so re-apply the mode afterwards.
+# chown drops the setuid/setgid bits, so re-apply the mode afterwards.
 chown git:git /usr/local/sbin/gish
-chmod 4750 /usr/local/sbin/gish
-# chown drops the setuid bit, so re-apply the mode afterwards.
-chown git:git /usr/local/sbin/gish
-chmod 4750 /usr/local/sbin/gish
+chmod 6750 /usr/local/sbin/gish
 
 exit 0

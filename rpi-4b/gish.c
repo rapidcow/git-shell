@@ -1,12 +1,13 @@
 /*
- * git-shell -- setuid-git launcher.
+ * gish -- setuid-git launcher.
  *
- * Installed as /usr/local/sbin/git-shell, owned by git:git, mode 4750,
- * so only members of the git group can run it at all.  It becomes the
- * git user with a clean environment:
+ * Installed as /usr/local/sbin/gish, owned by git:git, mode 6750 (setuid
+ * *and* setgid: without root we cannot setgid() to a group we only hold
+ * as a supplementary one), so only members of the git group can run it
+ * at all.  It becomes the git user with a clean environment:
  *
- *   git-shell            drops into an interactive /usr/bin/ash
- *   git-shell CMD ARGS   runs CMD ARGS
+ *   gish            drops into an interactive /usr/bin/ash
+ *   gish CMD ARGS   runs CMD ARGS
  *
  * HOME/USER/LOGNAME are those of git; the caller's identity survives
  * only as GIT_AUTHOR_NAME / GIT_COMMITTER_NAME (their GECOS name), so
@@ -27,6 +28,25 @@
 
 #define GIT_USER "git"
 #define SHELL_PATH "/usr/bin/ash"
+#ifndef HAVE_SETPROGNAME
+/* Minimal stand-in for BSD setprogname()/getprogname() (cf. libbsd). */
+static const char *progname = "gish";
+
+static void setprogname(const char *path)
+{
+	if (!path || !*path)
+		return;
+	/* strrchr() returns const char * given a const char * (C23) */
+	const char *slash = strrchr(path, '/');
+	progname = slash ? slash + 1 : path;
+}
+
+static const char *getprogname(void)
+{
+	return progname;
+}
+#endif
+
 #define SANE_PATH "/srv/git/bin:/srv/git/git-shell-commands:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 /* Variables worth carrying over from the caller's environment. */
@@ -74,20 +94,22 @@ static char *gecos_name(const struct passwd *pw)
 
 int main(int argc, char *argv[])
 {
+	setprogname(argv[0]);
+
 	struct passwd *caller = getpwuid(getuid());
 	if (!caller) {
-		fprintf(stderr, "git-shell: unknown caller uid %u\n", getuid());
+		fprintf(stderr, "%s: unknown caller uid %u\n", getprogname(), getuid());
 		return 1;
 	}
 
 	struct passwd *git = getpwnam(GIT_USER);
 	if (!git) {
-		fprintf(stderr, "git-shell: no such user: %s\n", GIT_USER);
+		fprintf(stderr, "%s: no such user: %s\n", getprogname(), GIT_USER);
 		return 1;
 	}
 
 	if (getuid() != 0 && !in_group(git->pw_gid)) {
-		fprintf(stderr, "git-shell: you are not in group %s\n", GIT_USER);
+		fprintf(stderr, "%s: you are not in group %s\n", getprogname(), GIT_USER);
 		return 1;
 	}
 
@@ -95,7 +117,7 @@ int main(int argc, char *argv[])
 	char *name = gecos_name(caller);
 	char *home = strdup(git->pw_dir);
 	if (!name || !home) {
-		perror("git-shell");
+		perror(getprogname());
 		return 1;
 	}
 
@@ -116,11 +138,17 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	/* Become git: group first, while we still can. */
-	if (initgroups(GIT_USER, git->pw_gid) != 0 ||
+	/*
+	 * Become git: group first, while we still can.  Installed 6750 we
+	 * are already git:git (effective), which is what lets setresgid()
+	 * below succeed; the caller's supplementary groups stay, since
+	 * setgroups()/initgroups() need root.  Run as root, do it properly.
+	 */
+	if ((geteuid() == 0 && initgroups(GIT_USER, git->pw_gid) != 0) ||
 	    setresgid(git->pw_gid, git->pw_gid, git->pw_gid) != 0 ||
 	    setresuid(git->pw_uid, git->pw_uid, git->pw_uid) != 0) {
-		perror("git-shell: cannot become " GIT_USER);
+		fprintf(stderr, "%s: cannot become %s: %s\n",
+			getprogname(), GIT_USER, strerror(errno));
 		return 1;
 	}
 
@@ -143,11 +171,11 @@ int main(int argc, char *argv[])
 
 	if (argc > 1) {
 		execvp(argv[1], argv + 1);
-		fprintf(stderr, "git-shell: %s: %s\n", argv[1], strerror(errno));
+		fprintf(stderr, "%s: %s: %s\n", getprogname(), argv[1], strerror(errno));
 		return errno == ENOENT ? 127 : 126;
 	}
 
 	execl(SHELL_PATH, "ash", (char *)NULL);
-	fprintf(stderr, "git-shell: %s: %s\n", SHELL_PATH, strerror(errno));
+	fprintf(stderr, "%s: %s: %s\n", getprogname(), SHELL_PATH, strerror(errno));
 	return 126;
 }
