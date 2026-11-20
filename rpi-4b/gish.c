@@ -48,6 +48,7 @@ static const char *getprogname(void)
 #endif
 
 #define SANE_PATH "/srv/git/bin:/srv/git/git-shell-commands:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+#define STORE_META_REF "refs/info/rpi-self"
 
 /* Variables worth carrying over from the caller's environment. */
 static const char *const keep_exact[] = {
@@ -167,6 +168,7 @@ int main(int argc, char *argv[])
 	setenv("PATH", SANE_PATH, 1);
 	setenv("GIT_AUTHOR_NAME", name, 1);
 	setenv("GIT_COMMITTER_NAME", name, 1);
+	setenv("STORE_META_REF", STORE_META_REF, 1);
 
 	umask(022);
 
