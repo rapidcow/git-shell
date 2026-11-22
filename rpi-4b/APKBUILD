@@ -67,18 +67,22 @@ package() {
 
 	install -m 0755 \
 		srv/git/bin/ANON_sh srv/git/bin/init srv/git/bin/post-receive \
-		srv/git/bin/setacl srv/git/bin/sh srv/git/bin/store-meta \
+		srv/git/bin/setacl srv/git/bin/sh srv/git/bin/shell-audit \
+		srv/git/bin/store-meta \
 		srv/git/bin/update \
 		"$pkgdir"/srv/git/bin/
 
 	install -m 0755 \
 		srv/git/git-shell-commands/id \
 		srv/git/git-shell-commands/delacl \
+		srv/git/git-shell-commands/describe \
 		srv/git/git-shell-commands/getacl \
 		srv/git/git-shell-commands/git-annex-shell \
+		srv/git/git-shell-commands/listacl \
 		srv/git/git-shell-commands/locale \
 		srv/git/git-shell-commands/myip \
 		srv/git/git-shell-commands/setacl \
+		srv/git/git-shell-commands/setbranch \
 		srv/git/git-shell-commands/whoami \
 		"$pkgdir"/srv/git/git-shell-commands/
 

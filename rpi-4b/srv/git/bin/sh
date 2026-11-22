@@ -15,6 +15,9 @@ use User::pwent;
 use Encode;
 use Encode::Locale;
 use File::Spec;
+use Cwd ();
+use Digest::SHA ();
+use Time::HiRes ();
 
 use Socket qw(inet_aton inet_pton);
 use Socket qw(AF_INET AF_INET6);
@@ -212,6 +215,92 @@ BEGIN {
 }
 
 my $peer_info = '???';
+
+# ------------------------------------------------------------------
+# Per-repository mutex.
+#
+# store-meta reads the meta-ref, builds a commit and update-refs it
+# with no compare-and-swap, so two writers on one repository can lose
+# an audit entry.  Rather than teach it to lock, every command that
+# ends up writing to a repository (receive-pack, which runs
+# post-receive; and the admin commands that call store-meta) takes
+# this lock here, BEFORE the exec, and holds it until this process
+# exits.  exec_please() leaves us parked in waitpid() for the whole
+# run, so that is exactly the lifetime we want.
+#
+# The descriptor is close-on-exec on purpose: git-receive-pack may
+# leave a `git gc --auto' running after we are gone, and that must
+# not inherit (and so pin) the lock.
+#
+# Locks live under ~git/lock/, not in the repository: store-meta
+# snapshots the files beside the object store, and a lock file there
+# would show up in every snapshot.
+#
+# This only serialises things that come in through this shell; a
+# command run from `gish' bypasses it.
+# ------------------------------------------------------------------
+use constant LOCK_DIR     => 'lock';  # relative to $HOME (we chdir there)
+use constant LOCK_TIMEOUT => 120;     # seconds to wait before giving up
+
+our $REPO_LOCK;
+
+sub lock_repo
+{
+	my ($dir, $what) = @_;
+	if ($REPO_LOCK) {
+		LOG "BUG: lock_repo called twice\n";
+		DIE_DIE_DIE;
+	}
+	my $real = Cwd::realpath($dir);
+	unless (defined $real) {
+		LOG "from $peer_info: lock: realpath ", stringify($dir), ": $!\n";
+		DIE_DIE_DIE;
+	}
+	# One flat file per repository, named after where it really is.
+	(my $stem = $real) =~ s{^/+}{};
+	$stem =~ s/([^A-Za-z0-9._-])/sprintf '%%%02X', ord $1/ge;
+	$stem = Digest::SHA::sha1_hex($real) if length $stem > 200;
+
+	mkdir LOCK_DIR, 0700 or $!{EEXIST} or do {
+		LOG "from $peer_info: lock: mkdir ", LOCK_DIR, ": $!\n";
+		DIE_DIE_DIE;
+	};
+	my $path = File::Spec->catfile(LOCK_DIR, "$stem.lock");
+	sysopen my $fh, $path, O_WRONLY | O_CREAT, 0600 or do {
+		LOG "from $peer_info: lock: open $path: $!\n";
+		DIE_DIE_DIE;
+	};
+	my $flags = fcntl($fh, F_GETFD, 0);
+	defined $flags and fcntl($fh, F_SETFD, $flags | FD_CLOEXEC) or do {
+		LOG "from $peer_info: lock: fcntl $path: $!\n";
+		DIE_DIE_DIE;
+	};
+
+	my $deadline = Time::HiRes::time() + LOCK_TIMEOUT;
+	my $told = 0;
+	until (flock $fh, LOCK_EX | LOCK_NB) {
+		unless ($!{EWOULDBLOCK} || $!{EINTR}) {
+			LOG "from $peer_info: lock: flock $path: $!\n";
+			DIE_DIE_DIE;
+		}
+		unless ($told++) {
+			LOG "from $peer_info: waiting for $path\n";
+			print STDERR "waiting for another operation on this repository...\n";
+		}
+		if (Time::HiRes::time() >= $deadline) {
+			LOG "from $peer_info: gave up waiting for $path\n";
+			die "error: repository is busy; try again later\n";
+		}
+		Time::HiRes::sleep(0.1);
+	}
+
+	# Who has it, for whoever goes looking.  Best effort.
+	truncate $fh, 0;
+	syswrite $fh, "$$ $what\n";
+	LOG "from $peer_info: locked $path for $what\n";
+	$REPO_LOCK = $fh;
+}
+
 
 sub exec_please
 {
@@ -575,7 +664,7 @@ if ($words[0] eq 'git-annex') {
 }
 elsif (grep { $_ eq $words[0] } @other_ok) {
 	# These commands take <directory> as the first argument
-	if (grep { $_ eq $words[0] } qw(getacl setacl delacl)) {
+	if (grep { $_ eq $words[0] } qw(getacl listacl setacl delacl describe setbranch)) {
 		unless (@words >= 2) {
 			LOG "from $peer_info: $words[0] takes at least one argument";
 			die "error: $words[0] takes at least one argument\n";
@@ -583,6 +672,10 @@ elsif (grep { $_ eq $words[0] } @other_ok) {
 		my $directory = check_directory($words[1]);
 		check_git_repository($directory);
 		$words[1] = $directory;
+		# Commands that write take the lock BEFORE looking at the ACL,
+		# so that a concurrent setacl can't change what we then act on.
+		lock_repo($directory, $words[0])
+			if grep { $_ eq $words[0] } qw(setacl delacl describe setbranch);
 		my $user_acl = getacl($user_id, $directory);
 		my $user_acf = parseacl($user_acl);
 		unless ($user_acf & S_OK) {
@@ -615,6 +708,10 @@ if (grep { $_ eq $words[0] } qw(git-upload-pack git-receive-pack git-upload-arch
 	my $directory = check_directory($words[1]);
 	check_git_repository($directory);
 	$words[1] = $directory;
+	# Serialise pushes (and thus post-receive's store-meta) per
+	# repository; see lock_repo.  Taken before the ACL check, like
+	# the admin commands above.
+	lock_repo($directory, $words[0]) if $words[0] eq 'git-receive-pack';
 	my $user_acl = getacl($user_id, $directory);
 	my $user_acf = parseacl($user_acl);
 	eval {

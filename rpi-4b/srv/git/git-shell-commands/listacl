@@ -1,0 +1,32 @@
+#!/bin/sh
+# --get-regexp and awk by claude :)
+
+die () {
+	printf '%s\n' "$*"
+	exit 64  # EX_USAGE
+}
+
+[ $# -ge 1 ] || die "too few arguments"
+[ $# -le 1 ] || die "too many arguments"
+
+GIT_DIR=$1
+shift
+
+export GIT_DIR
+
+Gish_ListAcl () {
+	git config --get-regexp '^shell\.(.*\.)?permission$' |
+	awk '{
+		key = $1; val = $2
+		# strip leading "shell." and trailing ".permission"
+		# In the case of DEFAULT permission, the whole
+		# "shell.permission" dissolves into one name.
+		sub(/^shell\./, "", key)
+		sub(/\.?permission$/, "", key)
+		if (key == "") key = "DEFAULT"
+		# Alignment is most certainly futile.
+		printf "%s %s\n", key, val
+	}'
+}
+
+Gish_ListAcl

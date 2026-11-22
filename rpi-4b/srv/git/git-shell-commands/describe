@@ -1,0 +1,45 @@
+#!/bin/sh
+# usage: describe <directory> <text>...
+#
+# Set the repository's description (what gen-repos shows).  Extra
+# words are joined with single spaces, so quoting is optional.
+
+die () {
+	printf '%s\n' "$*" >&2
+	exit 64  # EX_USAGE
+}
+
+[ $# -ge 2 ] || die "usage: describe <directory> <text>..."
+GIT_DIR=$1
+shift
+export GIT_DIR
+
+descr="$*"
+[ -n "$descr" ] || die "error: empty description"
+nl="$(printf '\nx')"; nl="${nl%x}"
+case $descr in
+*"$nl"*) die "error: description must be a single line" ;;
+esac
+# C locale, so UTF-8 typography (bytes >= 0x80) is not a "control".
+printf '%s' "$descr" | LC_ALL=C grep -q '[[:cntrl:]]' &&
+	die "error: control characters in description"
+
+TMP="$(mktemp)" || die "mktemp error"
+NEW="$GIT_DIR/description.new.$$"
+trap 'rm -f "$TMP" "$NEW"' EXIT
+
+(
+	set -e
+	old="$(cat "$GIT_DIR/description" 2>/dev/null || :)"
+	# Same directory, so the rename is atomic.
+	printf '%s\n' "$descr" >"$NEW"
+	mv -f "$NEW" "$GIT_DIR/description"
+	printf 'describe ok\n  was: %s\n  now: %s\n' "$old" "$descr"
+) >"$TMP" 2>&1
+rc=$?
+echo "[exit code $rc]" >>"$TMP"
+cat "$TMP"
+
+export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
+/srv/git/bin/shell-audit "$0" "$GIT_DIR" "$descr" <"$TMP"
+exit $rc

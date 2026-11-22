@@ -1,0 +1,40 @@
+#!/bin/sh
+# usage: setbranch <directory> <branch>
+#
+# Point HEAD (the default branch) at refs/heads/<branch>.  The branch
+# need not exist yet (an empty repository has none); we only say so.
+
+die () {
+	printf '%s\n' "$*" >&2
+	exit 64  # EX_USAGE
+}
+
+[ $# -eq 2 ] || die "usage: setbranch <directory> <branch>"
+GIT_DIR=$1
+branch=${2#refs/heads/}
+export GIT_DIR
+
+case $branch in
+-*|'') die "error: bad branch name" ;;
+esac
+git check-ref-format --branch "$branch" >/dev/null 2>&1 ||
+	die "error: not a valid branch name: $branch"
+
+TMP="$(mktemp)" || die "mktemp error"
+trap 'rm -f "$TMP"' EXIT
+
+(
+	set -e
+	old="$(git symbolic-ref -q HEAD || echo '(detached)')"
+	git symbolic-ref HEAD "refs/heads/$branch"
+	printf 'setbranch ok\n  was: %s\n  now: refs/heads/%s\n' "$old" "$branch"
+	git show-ref -q --verify "refs/heads/$branch" ||
+		printf 'note: refs/heads/%s does not exist (yet)\n' "$branch"
+) >"$TMP" 2>&1
+rc=$?
+echo "[exit code $rc]" >>"$TMP"
+cat "$TMP"
+
+export STORE_META_REF="${STORE_META_REF:-refs/info/rpi-self}"
+/srv/git/bin/shell-audit "$0" "$GIT_DIR" "$branch" <"$TMP"
+exit $rc
