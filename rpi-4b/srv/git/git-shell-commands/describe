@@ -1,20 +1,38 @@
 #!/bin/sh
-# usage: describe <directory> <text>...
+# usage: describe <directory> [<text>...]
 #
-# Set the repository's description (what gen-repos shows).  Extra
-# words are joined with single spaces, so quoting is optional.
+# Set the repository's description (what gen-repos shows).
+#
+# With no text, it is read from stdin, which spares you the shell
+# quoting (the remote side re-parses the command line):
+#
+#     ssh git@host describe pub/x.git <<<"it's got 'quotes' & stuff"
+#
+# Otherwise extra words are joined with single spaces.
+#
+# bin/sh already holds the repository lock by the time we run, so
+# the read from stdin is capped (4 KiB) and times out (10s) rather
+# than let a silent client sit on it.
 
 die () {
 	printf '%s\n' "$*" >&2
 	exit 64  # EX_USAGE
 }
 
-[ $# -ge 2 ] || die "usage: describe <directory> <text>..."
+[ $# -ge 1 ] || die "usage: describe <directory> [<text>...]"
 GIT_DIR=$1
 shift
 export GIT_DIR
 
-descr="$*"
+if [ $# -ge 1 ]; then
+	descr="$*"
+else
+	# One trailing newline (or several) is stripped by $(...);
+	# anything else that is not a single line is rejected below.
+	descr="$(timeout 10 head -c 4097)" ||
+		die "error: no description on stdin (timed out?)"
+	[ "${#descr}" -le 4096 ] || die "error: description too long"
+fi
 [ -n "$descr" ] || die "error: empty description"
 nl="$(printf '\nx')"; nl="${nl%x}"
 case $descr in
