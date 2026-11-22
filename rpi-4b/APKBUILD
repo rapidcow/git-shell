@@ -1,6 +1,6 @@
 # Maintainer: Nobody <devnull@localhost.invalid>
 pkgname=git-shell
-pkgver=2026.11.20
+pkgver=2026.11.21
 pkgrel=0
 pkgdesc="Custom git-shell, ACL tools and repo meta-ref hooks for RPi-4B"
 # TODO: fill in -- a private/internal URL is fine, this is never
