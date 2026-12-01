@@ -1,707 +1,546 @@
-# gishd — a supervised, TUI-fronted git shell
+# nw-gish — new git shell, daemon, and `fancy`
 
-Status: **design draft**, nothing implemented yet.
-Supersedes (eventually): `rpi-4b/srv/git/bin/{sh,post-receive,shell-audit,init,setacl}`,
-the `git-shell-commands/*acl` family, and `gish.c`.
+Status: **design draft, revision 2**. Nothing is implemented yet. Rust.
+
+It replaces, eventually, `rpi-4b/srv/git/bin/{sh,post-receive,shell-audit,init,setacl}`
+and the `git-shell-commands/*acl` family. `gish.c` (the setuid launcher) stays: it
+already puts `/srv/git/bin` on `PATH`, which is all it needs to do.
 
 ---
 
 ## 0. TL;DR
 
-One static binary, `gish`, with several personalities (multicall, like busybox):
+The commands are separate programs, built from a Cargo workspace of small library
+crates. They're installed into **`/srv/git/bin`**, which is the git user's `PATH`
+(`~git/bin` → `/srv/git/bin`), and **not** into `/usr/bin`. Log in as git (via `gish`)
+and you have all of them; nobody else does.
 
-| argv[0] / subcommand | runs as | what it is |
+| command | runs as | role |
 |---|---|---|
-| `gish serve` | `git` (sshd `ForceCommand` / `command=`) | thin front end: authenticates the session, hands it to the daemon, relays the exit code |
-| `gishd` | `git` (OpenRC `supervise-daemon`) | the supervisor: locks, spawns git, **audits by diffing refs**, rDNS cache, ACL decisions, owns `~git/my/self.git` |
-| `gish keys %u %k %t %f` | `AuthorizedKeysCommandUser` | prints authorized_keys lines from the identity database |
-| `gish hook <name>` | `git` (inside receive-pack) | policy hooks (`pre-receive`) that ask the daemon; never does audit |
-| `gish tui [repo]` | `git`, super only, on a PTY | the terminal UI |
-| `gish` (setuid, replaces `gish.c`) | caller → `git` | local admin entry point; same TUI/shell, attributed to the caller's GECOS |
+| `nw-gish` | git, sshd `command=` | **the `~git/bin/sh` replacement.** Identifies the session, hands its fds to the daemon, relays the exit code. Super + PTY → execs `fancy` or a shell. |
+| `nw-gishd` | git, OpenRC `supervise-daemon` | the supervisor: locks, spawns git, **audits by diffing refs**, rDNS cache, ACL decisions, meta writer |
+| `nw-gish-keys` | git, sshd `AuthorizedKeysCommand` | prints authorized_keys lines from `~git/my/self.git` |
+| `nw-gish-hook` | git, inside receive-pack | `pre-receive` policy (append-only, `refs/info` guard); asks the daemon |
+| `nw-gishctl` | git | plain CLI for scripting: `status`, `sessions`, `lock <repo> -- cmd`, `dns [flush]`, `recover`, `import-keys`, `import-acl`, `import-meta` |
+| `fancy` | git, super only, on a PTY | the TUI. The **cwd decides the mode** (§7.1). `fancy <screen>` and `fancy-<screen>` (symlink) open one screen directly. |
 
-The big idea: **the audit no longer happens in a hook.** The daemon snapshots refs,
-runs `git-receive-pack` as *its own* child, snapshots refs again, and records the
-difference. Nothing sshd does to the session (SIGHUP, TCP reset, client ^C) can stop
-the daemon from writing the meta commit, and a crash is recovered from a journal.
+`fancy`'s screens are separate modules, each exposed as its own command:
+
+```
+fancy            # mode from cwd: inside a repo → that repo; elsewhere → global
+fancy-repos      # global repo list            (= fancy repos)
+fancy-new        # create-repository form      (= fancy new [path])
+fancy-meta       # meta history + rollback     (= fancy meta [repo])
+fancy-acl        # ACL editor                  (= fancy acl [repo])
+fancy-ids        # identities & keys           (= fancy ids [id])
+fancy-hosts      # host rules + evaluator      (= fancy hosts)
+fancy-sessions   # live sessions, lock queue   (= fancy sessions)
+fancy-audit      # cross-repo timeline from info.git, drift scan
+```
+
+They're one binary for size reasons, but they behave like separate commands. Each
+screen can still *jump* to another one in-process (`gi` from a repo row opens
+`fancy-ids` filtered to that repo's identities, and so on), and `:q` returns to where
+you came from.
+
+The core idea is unchanged: **the audit no longer happens in a hook.** The daemon
+snapshots refs, runs `git-receive-pack` as *its own* child, snapshots again, and
+records the difference. sshd can't interrupt it, and a journal survives a crash.
 
 ---
 
-## 1. Toolchain
+## 1. Workspace layout and toolchain
 
-Recommendation: **Rust**, one static `aarch64-unknown-linux-musl` binary.
+```
+nw-gish/
+  Cargo.toml                    # [workspace]
+  crates/
+    core/      gish-core        config, paths, repo discovery + path checks, git subprocess helpers,
+                                ref snapshots, identity + ACL evaluation
+    proto/     gish-proto       daemon socket protocol (serde types, length-prefixed frames, SCM_RIGHTS)
+    meta/      gish-meta        store-meta port (snapshot trees), meta commit writer, delta formatting
+    dns/       gish-dns         forward-confirmed rDNS with a TTL cache
+    stage/     gish-stage       grafted staging git dirs (§7.3)
+    ui/        fancy-ui         widgets: prefix-search list, form, diff pane, status/command line, keymap
+  bin/
+    nw-gish/   nw-gishd/   nw-gish-keys/   nw-gish-hook/   nw-gishctl/   fancy/
+  dist/
+    APKBUILD   nw-gishd.initd   nw-gishd.confd   config.toml   *.pre-install ...
+```
 
-| | Rust | Python 3 | Perl (status quo) |
-|---|---|---|---|
-| Pi build | cross: `cargo zigbuild --target aarch64-unknown-linux-musl` (~1 min on a laptop); native on the Pi 4 is ~10 min cold, fine incremental | none | none |
-| Runtime deps | none (static); `git` | python3, py3-dnspython | perl, Net::DNS, IPC::Unix (custom), Encode::Locale, python3 *and* bash today |
-| Rich TUI | `ratatui` + `crossterm`: real layout engine, popups, tables | stdlib `curses`: workable, but every widget is hand-rolled | `Curses::UI`: no |
-| TTL-aware DNS | `hickory-resolver` (caches with real TTLs, negative caching via SOA) | dnspython (TTL exposed, cache by hand) | Net::DNS (TTL exposed, cache by hand) |
-| fd passing / PTY / peercred | `nix` / `rustix`: first-class | `socket.send_fds`, `pty`: fine | painful |
-| Startup cost on every `git fetch` | ~1 ms | ~60–100 ms on a Pi 4 | ~40 ms now |
+The dependencies are split along those lines. `nw-gish` links only `core` and `proto`:
+no tokio, no ratatui, no DNS. It sits in sshd's path on every fetch, so it stays tiny
+and starts in about 1 ms. Only `nw-gishd` links tokio and hickory, and only `fancy`
+links ratatui/crossterm.
 
-Python would be a perfectly reasonable second choice (no compiling at all, and
-`git-annex-shell` is already Python). What tips it to Rust is the TUI quality you
-asked for, the static binary that drops five runtime deps from the APKBUILD, and
-the fact that the front end sits in sshd's `ForceCommand` path where memory safety
-and startup time both matter.
+Crates used: `tokio`, `hickory-resolver`, `ratatui`, `crossterm`, `serde`,
+`serde_json`, `toml`, `rustix`, `ipnet`, `time`. No git library. We shell out to
+`git` (≥ 2.46), as the Perl does.
 
-Crates (deliberately few): `tokio` (rt, net, process, signal, fs), `ratatui`,
-`crossterm`, `hickory-resolver`, `serde` + `serde_json` + `toml`, `rustix`,
-`ipnet`, `time`. No `git2`/`gix`: we **shell out to `git`** exactly like the Perl
-does. git ≥ 2.46 is already a dependency, and it stays the source of truth for
-object formats, ref backends, and hooks.
-
-Budget: stripped binary under 6 MB, daemon RSS under 15 MB.
+**Building on Alpine:** this follows the aports convention. `makedepends="cargo"`,
+`prepare()` runs `cargo fetch --locked`, `build()` runs
+`cargo build --frozen --release`, and `package()` installs into
+`$pkgdir/srv/git/bin`, then symlinks `fancy-*` → `fancy`. Cross-building from a
+laptop is `cargo zigbuild --release --target aarch64-unknown-linux-musl`, then you
+copy `target/…/release/` over.
 
 ---
 
-## 2. Process architecture
+## 2. Configuration
 
+Nothing site-specific is compiled in. The only built-in path is the config file's
+location: `/etc/nw-gish/config.toml`, overridable with `NW_GISH_CONFIG` or `--config`.
+That file is root-owned and shipped as an apk config file, so upgrades leave your
+edits alone (`.apk-new`). It's root-owned so that the git user, and so a super's
+shell, can't quietly widen the policy that governs it.
+
+```toml
+[server]
+hostname = "git.rapidcow.org"       # shown in clone URLs, motd, fancy's title bar
+aliases  = ["rpi-4b.local"]         # also accepted / displayed
+home     = "/var/db/git"            # git's $HOME, repo root
+libexec  = "/srv/git"               # template/, git-shell-commands/
+
+[meta]
+ref    = "refs/info/rpi-self"       # name of the in-repo mirror ref (§9)
+store  = "my/self/info.git"         # central record of ALL repos' meta (relative to home)
+mirror = true                       # default for new repos: also keep `ref` in the repo
+
+[admin]
+repo = "my/self.git"                # identities, keys, ACL, host rules (§5)
+
+[dns]
+nameservers = ["100.83.157.49", "100.115.212.41", "100.76.12.54", "100.100.100.100"]
+timeout_ms  = 1000
+attempts    = 3
+canon_case  = ["RCs-T480s", "RCs-MacBook-Pro", "RPi-4B", "Pixel-9-Pro", "cooper"]  # display only
+canon_zones = ["tails.endfind.me", "local"]
+
+[lock]
+timeout = 120
+
+[create]
+default_branch = "master"
+object_format  = "sha1"
+template       = "/srv/git/template"
+
+[log]
+path = "/var/log/git/nw-gishd.log"
 ```
- ssh client ──TCP──▶ sshd ──(AuthorizedKeysCommand)──▶ gish keys ──┐
-                      │                                             │ unix socket
-                      │ ForceCommand / command=                     ▼
-                      └──▶ gish serve ═══ fds 0,1,2 via SCM_RIGHTS ═▶ gishd ──spawn──▶ git-receive-pack
-                             (waits for exit code)                 │   │                 │
-                                                                   │   │   pre-receive ──┘ (gish hook → gishd: policy)
-                                                                   │   ├─ per-repo lock table
-                                                                   │   ├─ rDNS cache (TTL)
-                                                                   │   ├─ journal  ~git/var/journal/
-                                                                   │   └─ meta writer (store-meta, in-process)
-                                                                   ▼
-                                                           ~git/my/self.git  (identities, keys, ACL, config)
-```
 
-### 2.1 `gish serve` (front end)
+### OpenRC
 
-1. Reads `SSH_CONNECTION`, `SSH_ORIGINAL_COMMAND` and the key fingerprint. The
-   fingerprint is passed by the `command="gish serve --fp SHA256:…"` that
-   `gish keys` emitted, so there is **no authorized_keys comment parsing** and no
-   `SSH_USER_AUTH` dependency. `ExposeAuthInfo` stays as a cross-check.
-2. Connects to `/run/gishd/sock` (0600 git:git). The daemon verifies
-   `SO_PEERCRED` uid == git.
-3. Sends `Session { fp, ssh_connection, command, tty: isatty(0) }` along with
-   its stdin/stdout/stderr **as file descriptors** (SCM_RIGHTS).
-4. Blocks reading one `Exit { code | signal }` message and exits with that code.
-
-If sshd kills `gish serve`, nothing interesting dies with it. The git child belongs
-to gishd, in its own process group and session; it sees EOF/EPIPE on the passed fds
-and exits on its own terms, and gishd audits whatever actually happened.
-
-Interactive (PTY) sessions are the one exception: TTY job control needs the shell
-to be in sshd's session. So for `tty: true` the daemon replies `ExecLocal { argv }`
-and the front end execs the TUI or shell itself. The TUI then reaches the daemon
-over the same socket for every mutation (§7).
-
-### 2.2 `gishd` (supervisor)
-
-`tokio` single process, managed by OpenRC:
+`/etc/init.d/nw-gishd`:
 
 ```sh
-# /etc/init.d/gishd
+#!/sbin/openrc-run
+
+name="nw-gishd"
+description="new git shell daemon"
+
 supervisor=supervise-daemon
-command=/usr/bin/gish
-command_args="daemon"
+command="/srv/git/bin/nw-gishd"
+command_args="${NW_GISHD_OPTS}"
 command_user="git:git"
 respawn_delay=1
 respawn_max=0
+output_log="/var/log/git/nw-gishd.out"
+error_log="/var/log/git/nw-gishd.err"
+
+depend() {
+	need localmount
+	after net firewall tailscale
+	use dns logger
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o git:git /run/nw-gishd
+	checkpath -d -m 0750 -o git:git /var/db/git/var /var/db/git/var/journal /var/db/git/var/stage
+	checkpath -d -m 0750 -o git:git /var/log/git
+}
 ```
 
-Responsibilities:
-
-* **Session dispatch**: resolve identity, apply the host ACL (§5), apply the repo ACL,
-  take locks (§3), spawn git with a constructed environment (the same `REMOTE_*`,
-  `SSH_CONNECTION_*` vars as today, so the existing `git-annex-shell` keeps working).
-* **Audit** (§4).
-* **rDNS** (§6).
-* **Self repo**: the only writer of `~git/my/self.git`. It regenerates nothing:
-  `gish keys` asks the daemon live.
-* **Housekeeping**: `receive.autoGc=false` on managed repos; the daemon runs
-  `git gc --auto` itself after the lock is released, so gc never holds or inherits a
-  lock. This removes the close-on-exec special case in today's `lock_repo`.
-
-**When gishd is down**, `gish serve` prints `server is restarting, try again` and
-exits 75 (EX_TEMPFAIL); `supervise-daemon` brings it back within a second. Break-glass
-is root on the Pi, as it is today.
+`/etc/conf.d/nw-gishd`: `NW_GISHD_OPTS=""` (for example `--config …` or `-v`).
+`rc-service nw-gishd reload` sends SIGHUP, which re-reads `config.toml` and flushes
+the DNS cache.
 
 ---
 
-## 3. Locking
+## 3. Process architecture
 
-Today: `flock` on `~git/lock/<escaped-path>.lock`, polled every 100 ms, writers only,
-and anything run from `gish` bypasses it.
+```
+ ssh ──▶ sshd ──AuthorizedKeysCommand──▶ nw-gish-keys ─┐
+          │                                             │  /run/nw-gishd/sock
+          └─ command= ──▶ nw-gish ══ fds 0,1,2 (SCM_RIGHTS) ═▶ nw-gishd ──spawn──▶ git-receive-pack
+                            (waits for exit code)          │                           └ pre-receive: nw-gish-hook ─▶ nw-gishd
+                                                           ├ lock table + flock files
+                                                           ├ rDNS cache (TTL)
+                                                           ├ journal   ~git/var/journal/
+                                                           └ meta writer ─▶ ~git/my/self/info.git (+ in-repo mirror)
+ local: gish (setuid C) ─▶ ash as git ─▶ fancy / nw-gishctl ──RPC──▶ nw-gishd
+```
 
-New:
+### 3.1 `nw-gish`
 
-* In-daemon per-repo lock table: `HashMap<RepoId, RwLock + FIFO wait queue>`.
-  * `upload-pack`, `upload-archive`: **no lock** (git readers are already safe).
-  * `receive-pack`, admin mutations, rollback, meta writes: exclusive, FIFO-fair.
-* **The same flock file is still taken by the daemon** while it holds the exclusive
-  lock, and it is inherited (not CLOEXEC) **only** by the `git-receive-pack` child.
-  That gives two things:
-  1. If gishd crashes mid-push, the orphaned receive-pack still holds the flock, and
-     recovery (§4.3) blocks on it until the push really finishes.
-  2. Shell users can opt in with `gish lock <repo> -- <cmd>`, which uses the same file.
-* Waiting is visible. Instead of `waiting for another operation on this
-  repository...`, the waiter sees, on stderr (sideband-safe because it happens before
-  git starts):
+1. The key fingerprint arrives via `command="/srv/git/bin/nw-gish --fp SHA256:…"`
+   (emitted by `nw-gish-keys`), so there's no authorized_keys comment parsing.
+   `SSH_USER_AUTH` is kept as a cross-check.
+2. It parses `SSH_CONNECTION`. It keeps the localhost `SSH_CONNECTION='…'` proxy
+   override that `ANON_sh` relies on.
+3. Non-PTY: it connects to the socket (the daemon checks `SO_PEERCRED` uid = git),
+   sends `Session{fp, ssh_connection, command}` plus fds 0/1/2, and waits for
+   `Exit{code|signal}`.
+4. PTY and global super: it asks the daemon for a session token, then **execs** `fancy`
+   (no command) or `/bin/ash` (`ssh -t git@host shell`) in sshd's own session, so job
+   control works. `fancy` and the shell reach the daemon over the socket for every
+   mutation.
+5. Daemon down: it prints `nw-gish: server restarting, try again` and exits 75.
 
-  ```
-  gish: pub/dotfiles.git is busy: receive-pack by ethan@RCs-T480s.tails.endfind.me (running 4s)
-  gish: you are #2 in line; waiting up to 120s (^C to give up)
-  ```
-* Timeout stays at 120 s and is configurable in `self.git:config.toml`.
+### 3.2 Local git user = super
+
+A process running as uid git with no ssh session (`gish`, `su git`, cron) is treated
+as a **global super**. Its identity is `GIT_AUTHOR_NAME` (set by `gish` from the
+caller's GECOS) plus `USER@hostname`. That grants no new power: uid git can already
+write every repo. It just means `fancy`, `nw-gishctl` and friends all work from a
+`gish` shell, with attribution.
+
+### 3.3 `nw-gishd`
+
+* **Dispatch:** identity lookup → host ACL (§5.3) → repo ACL → lock (§4) → spawn git
+  in its own session/pgid, with today's environment variables (`REMOTE_USER`,
+  `REMOTE_NAME`, `REMOTE_IDENT`, `REMOTE_USER_PERMISSION`, `SSH_CONNECTION_*`), so
+  `git-annex-shell` and the `git-shell-commands` keep working unchanged.
+* **Audit** (§6), **rDNS** (§8), **meta store** (§9).
+* **gc:** managed repos get `receive.autoGc=false`. The daemon runs `git gc --auto`
+  after releasing the lock, which removes today's close-on-exec dance.
 
 ---
 
-## 4. Auditing by state diff (the uninterruptible part)
+## 4. Locking
 
-### 4.1 Normal path
+* In-daemon per-repo FIFO lock. Readers (`upload-pack`, `upload-archive`) take no
+  lock. Writers (`receive-pack`, `fancy` commits, rollbacks, admin commands, meta
+  writes) take it exclusively.
+* The daemon also holds `~git/lock/<escaped>.lock` (same scheme as today). That fd is
+  inherited **only** by the receive-pack child, so an orphaned push still holds the
+  lock across a daemon crash, and crash recovery blocks on it.
+* Shell users can opt in with `nw-gishctl lock pub/x.git -- git …`.
+* Waiters see who they're waiting on:
+
+  ```
+  nw-gish: pub/dotfiles.git is busy: receive-pack by ethan@RCs-T480s.tails.endfind.me (4s)
+  nw-gish: you are #2 in line; waiting up to 120s
+  ```
+
+---
+
+## 5. Identities, keys, ACL (`~git/my/self.git`)
+
+This part is unchanged from revision 1 apart from names and paths. In summary:
+
+* `self.git` `main`: `hosts.toml`, `identities/<id>.toml` (name, email,
+  `role = "super"|"user"`, host rules, `[[key]]` entries with `state = active|disabled`),
+  `repos.toml` (per-repo ACL letters + `mirror` override).
+* Every key or ACL change is a commit, authored by the acting identity.
+* `self.git` is itself a managed repo, so its pushes and `fancy` commits are audited
+  into `info.git` like any other repo's (§9).
+* `nw-gish-keys` emits `restrict[,pty],command="/srv/git/bin/nw-gish --fp …"` for
+  active keys, `from="CIDR,…"` for pure-CIDR host rules, and nothing for disabled keys.
+  If the daemon is unreachable it falls back to reading `self.git` directly.
+  * sshd requires the `AuthorizedKeysCommand` binary and every directory above it to be
+    root-owned and not group/world-writable. `/srv/git/bin` already is.
+* Importers: `nw-gishctl import-keys ~git/.ssh/authorized_keys` and
+  `nw-gishctl import-acl` (sweeps `shell.*.permission`).
+
+### 5.3 Host ACL: subdomain-sensitive and identity-centric
+
+Rules are matched on DNS label boundaries against the **forward-confirmed** name, or
+as CIDRs against the peer IP:
+
+| pattern | matches | doesn't match |
+|---|---|---|
+| `ad.wisc.edu` | `ad.wisc.edu`, `x.ad.wisc.edu` | `bad.wisc.edu` |
+| `local` | `RCs-T480s.local` | `localhost` |
+| `=RPi-4B.local` | exactly that name | `x.RPi-4B.local` |
+| `100.64.0.0/10` | peer IP in the CIDR | |
+| `unresolved` | peers without an FCrDNS name | |
+
+Rules are collected from the key level, then the identity level, then the global level.
+**The most specific match wins.** Ties go to the earlier level, and within a level
+`deny` beats `allow`. With no match, the global `default` applies (shipped as `deny`).
+
+### 5.4 Permission letters
+
+`r w x a s` are unchanged in meaning, but **`a` is finally enforced**:
+`nw-gish-hook pre-receive` rejects non-fast-forward updates and deletions unless the
+identity has `w`. You mentioned that in practice `a` has meant `w` so far, so
+`import-acl` will **list every grant containing `a` without `w`** for you to decide on
+before cutover. Otherwise someone who has been force-pushing on an `a` grant gets
+surprised.
+
+`refs/info/*` can't be pushed by anyone. The daemon is the only writer.
+
+---
+
+## 6. Auditing by state diff
 
 ```
 lock(repo)
-journal.write(Pending { session, identity, peer, command, refs_before })   # fsync
-child = spawn(git-receive-pack <repo>)        # own pgid; inherits flock fd
-status = child.wait()
-refs_after = for-each-ref + symbolic-ref HEAD
-if refs_before != refs_after or status != 0:
-    meta.commit(repo, delta(refs_before, refs_after), trailers, exit status)
-journal.remove(session)                       # fsync dir
-unlock(repo)
-gc --auto (unlocked, low priority)
+journal.write(Pending{session, identity, peer, command, refs_before})        # fsync
+status = spawn(git-receive-pack <repo>).wait()                              # own session; inherits flock
+refs_after = snapshot(repo)
+if changed or status != 0: meta.commit(repo, delta(refs_before, refs_after))
+journal.remove(session); unlock(repo); gc --auto
 ```
 
-* `refs_before`/`refs_after` come from `git for-each-ref --format='%(objectname) %(refname)'`
-  plus `HEAD`. This catches everything, including refs receive-pack's hooks wrote and
-  partial updates from an aborted non-atomic push.
-* The message format stays **byte-compatible** with today's `post-receive`
-  (`updated:` / `created:` / `deleted:`, `(-a+b)` counts, shortstat, `Submitted-by:`,
-  `From:`, `Host:`). Existing meta histories keep reading the same. New trailers:
-  `Session:` (daemon session id), `Exit: 0` and, for nonzero exits, `Exit: 128 (client hung up)`.
-* `refs/info/*` and `refs/swap/*` are excluded from the *report* exactly as now.
-* The template's `post-receive` hook goes away. `pre-receive` stays as a policy-only
-  hook (§5.4). If it dies, receive-pack rejects the push, which is the safe direction.
+* **Crash recovery:** on startup, each journal entry → flock the repo (waits for orphans) →
+  diff → meta commit with `Recovered-by: nw-gishd after restart`.
+* **Drift detection:** before every exclusive operation, and when a super shell or
+  `fancy` session ends, live refs are compared with the last audited snapshot. Any
+  difference is recorded first as an `out-of-band change detected` meta commit.
+* **gc vs rollback:** `refs/info/anchor` is an octopus chain
+  `[previous anchor, new tips…]` that keeps every audited tip reachable. It lives
+  inside the repo (that's where the objects are) and is hidden.
 
-### 4.2 Admin commands
+### 6.1 Message format
 
-`setacl`, `describe`, `setbranch` and friends become daemon RPCs. Each one is a
-journal entry followed by one meta commit with the same "I was invoked with the
-following arguments" transcript format `shell-audit` uses now. `shell-audit` and its
-`python3 -c` one-liner retire.
-
-### 4.3 Crash recovery
-
-On startup, for each `~git/var/journal/*.json`:
-
-1. `flock` the repo's lock file (blocks while an orphaned receive-pack is still running).
-2. Diff `refs_before` against the current refs.
-3. Write a meta commit with the original attribution and `Recovered-by: gishd after restart`
-   (`Exit: unknown`).
-4. Remove the journal entry.
-
-### 4.4 Drift detection (out-of-band changes)
-
-The daemon keeps `refs_last_audited` per repo, read from the meta-ref's own
-`packed-refs` snapshot so it survives restarts. Before every exclusive operation, and
-at the end of every super-user shell session, it compares that against the live refs.
-Any difference becomes a meta commit **before** the new operation:
+**Branches (and everything that isn't a tag): byte-identical to today's
+`post-receive`.**
 
 ```
-out-of-band change detected
+Receive pack via ssh transport
 
 updated:
-  refs/heads/master 1a2b3c4..5d6e7f8 (+2)
-   3 files changed, 10 insertions(+)
+  refs/heads/master 9a6b7fc..d3ed50f (+1)
+   2 files changed, 41 insertions(+), 3 deletions(-)
 
-Detected-by: gishd (pre receive-pack session 7f3c)
-Last-shell-session: ethan@RCs-T480s, 2026-11-30T22:14Z..22:31Z
+Submitted-by: Ethan Meng <ethan>
+From: 100.83.157.49:51022 (RCs-MacBook-Pro.tails.endfind.me)
+Host: 100.76.12.54:22 (RPi-4B.tails.endfind.me)
 ```
 
-So a `git push` made from inside the super shell, a hand-edited ref, or a
-`gish`-launched command still lands in the history. It can't be attributed precisely,
-but it is never silent.
+**Tags get their own rendering.** Today they fall through the regex and come out as a
+bare `0000000..3f2a1b9`. A diffstat makes no sense for a tag. What you want to know is
+what the tag points at, and whether it *moved*:
 
-### 4.5 Keeping rollback targets alive (gc)
+```
+created:
+  refs/tags/v2026.11.21 3f2a1b9 (annotated) -> commit d3ed50f "rel"
+   5 commits since v2026.11.01
 
-A meta commit's tree stores `packed-refs` as a *blob*, so the commits it names are
-**not reachable** and `git gc` will eventually prune them. Rollback (§8) would then
-fail. The fix is an anchor chain:
+updated:
+  refs/tags/latest 1a2b3c4..5d6e7f8 (lightweight)
+   MOVED: commit 1a2b3c4 "old" -> commit 5d6e7f8 "new" (+3)
 
-* `refs/info/anchor` points at a commit whose parents are
-  `[previous anchor, every new tip introduced by this operation]` (an octopus with an
-  empty tree; chunked if a push creates more than ~50 tips).
-* One hidden ref, monotonic, keeps every tip ever audited reachable. It's cheap
-  (commits only, no new trees) and filtered from snapshots like the rest of
-  `refs/info`.
-* It always lives **in the repo itself**, even when the meta-ref is externalized (§9),
-  because the objects are there.
+deleted:
+  refs/tags/v0.9 9e8d7c6 (annotated) -> commit 0f1e2d3 "release 0.9"
+```
+
+* `(annotated)`/`(lightweight)`, peeled target type, short hash and subject.
+* `N commits since <previous tag>` comes from `git describe --tags --abbrev=0 <commit>^`.
+* A moved tag gets a loud `MOVED:` line and the `(-a+b)` count between old and new
+  peeled commits. That's the one case where a count matters.
+* Tags pointing at trees or blobs say so (`-> tree 4b825dc`).
 
 ---
 
-## 5. Identities, keys, and ACL
+## 7. `fancy`
 
-### 5.1 `~git/my/self.git`
+### 7.1 Two modes, chosen by cwd
 
-A bare repo, administered **only** through gishd (its own `receive-pack` is refused
-unless you are a global super; even then the daemon validates the tree before
-accepting). Layout of `refs/heads/main`:
+| cwd | mode | default screen | what it operates on |
+|---|---|---|---|
+| inside a git dir (walk up until `HEAD`+`config`+`objects`) | **local** | `meta` for that repo | that repo: refs, meta history, ACL, describe, branch, rollback |
+| anywhere else under `home` | **global** | `repos`, prefix pre-filled with the cwd's path (`cd ~git/pub; fancy` → `/pub/`) | all repos: list, create, cross-repo audit timeline, identities, hosts, sessions |
+| outside `home` | global | `repos`, unfiltered | |
 
-```
-config.toml                 # daemon config: nameservers, lock timeout, canon-case names, defaults
-hosts.toml                  # global host rules
-identities/
-  ethan.toml
-  rc-laptop-ci.toml
-repos.toml                  # per-repo ACL + per-repo settings (meta mode, etc.)
-```
+`fancy-<screen>` overrides the default. `l`/`Enter` on a repo row in global mode
+enters local mode for that repo, as if you'd `cd`'d there, and `h` goes back.
 
-`identities/ethan.toml`:
+### 7.2 Keys and prefix search
 
-```toml
-id    = "ethan"                    # = REMOTE_USER; was the <...> part of the key comment
-name  = "Ethan Meng"               # = REMOTE_NAME (GIT_AUTHOR_NAME for meta commits)
-email = "ethan@rapidcow.org"
-role  = "super"                    # "super" | "user"; GLOBAL, unrelated to per-repo `s`
+These are vi keys, as in revision 1: `j k gg G ^d ^u h l / n N Space v : u ^r ? ZZ ZQ :q :q!`.
 
-[hosts]                            # evaluated before hosts.toml (§5.3)
-allow = ["tails.endfind.me", "local", "100.64.0.0/10"]
-deny  = ["ad.wisc.edu"]
+**Prefix search** (`/`) is strictly prefix, never fuzzy:
 
-[[key]]
-fp      = "SHA256:Qm9vIGJvbyBib28..."
-key     = "ssh-ed25519 AAAAC3Nza... RCs-T480s"
-label   = "RCs-T480s"
-added   = 2025-03-02T18:00:00Z
-state   = "active"                 # active | disabled
-hosts   = { allow = ["RCs-T480s.tails.endfind.me"] }   # optional per-key narrowing
+* Live narrowing to rows whose key **starts with** the query, with smartcase. The
+  matched prefix is underlined.
+* With a `/` in the query, each segment must be a prefix of the corresponding path
+  segment, so `pu/do` matches `pub/dotfiles.git`.
+* `Tab` extends the query to the longest common prefix of the matches.
+* `Enter` keeps the filter, `Esc` drops it, and `n`/`N` walk matches in `:set nofilter`
+  mode.
+* Rows are kept sorted, so a query is a binary search plus a scan: O(log n + k).
 
-[[key]]
-fp      = "SHA256:b2xkIHBob25l..."
-key     = "ssh-ed25519 AAAAC3Nza... Pixel-9-Pro"
-label   = "Pixel-9-Pro"
-state   = "disabled"
-disabled = { at = 2026-10-01T00:00:00Z, reason = "phone wiped" }
-```
+### 7.3 Edits are staged in a grafted git dir until you commit
 
-`repos.toml`:
-
-```toml
-["pub/dotfiles.git"]
-default = "r"                      # was: shell.permission
-meta    = "internal"               # internal | external  (§9)
-[ "pub/dotfiles.git".acl ]         # was: shell.<id>.permission
-ethan        = "rwxs"
-rc-laptop-ci = "r"
-```
-
-Every mutation is a commit on `main`, authored by the acting identity, with the same
-trailers as meta commits. **`self.git`'s own history is the audit log for keys,
-identities and ACLs.** Disabling a key is a commit; so is re-enabling one.
-
-Live usage data (last-seen host and time per key) is not committed, since that
-would mean a commit per fetch. It lives in `~git/var/seen.json`, which the daemon
-rewrites at most once a minute.
-
-### 5.2 `gish keys` (AuthorizedKeysCommand)
+Nothing `fancy` does touches a real repo until you commit. When local mode starts
+editing, it creates a staging git dir:
 
 ```
-# sshd_config
-AuthorizedKeysCommand     /usr/bin/gish keys %u %k %t %f
-AuthorizedKeysCommandUser git
-AuthorizedKeysFile        none
-ExposeAuthInfo            yes
-Match User git
-    PermitTTY yes
-    AllowTcpForwarding no
-    X11Forwarding no
+~git/var/stage/<session>/<escaped-repo>.git/
+  objects/info/alternates   → <real repo>/objects      (graft: all history visible, nothing copied)
+  HEAD  config  description  packed-refs                (copied from the real repo)
+  refs/                                                 (empty; packed-refs holds them all)
+  BASE                                                  (refs + file hashes of the real repo at copy time)
+  COMMIT_EDITMSG
 ```
 
-For an active key it prints exactly one line:
+* Every edit (rollback to meta `#N`, setbranch, describe, ACL, delete/move a ref) is
+  applied to the **stage**, not the repo. The title bar shows `[+]`, and the pane
+  `:diff` shows stage vs BASE.
+* Because it's a real git dir, `!` opens a shell with `GIT_DIR` set to the stage. Any
+  git command you run there, even an `update-ref` by hand, joins the same transaction.
+  New objects land in the stage's own `objects/`.
+* The stage is on disk, so a crashed or disconnected `fancy` finds it on the next start
+  and asks the vim swap-file question: `[R]ecover, [D]elete, [Q]uit`.
+* ACL edits live in the same transaction. `fancy` stages a `repos.toml` change against
+  `self.git` alongside the repo stage, and both are applied by the commit.
 
-```
-restrict,command="/usr/bin/gish serve --fp SHA256:Qm9v…" ssh-ed25519 AAAAC3Nza…
-restrict,pty,command="/usr/bin/gish serve --fp SHA256:Qm9v…" ssh-ed25519 AAAAC3Nza…   # super keys
-```
+**Commit** (`:w`, `ZZ`):
 
-* Disabled keys print nothing, so sshd rejects them before any shell runs.
-* Host rules that are pure CIDR are also emitted as `from="…"`, which makes sshd
-  itself enforce them (defense in depth). Name-based rules are enforced by gishd,
-  since sshd's `from=` uses unverified rDNS.
-* If the daemon is unreachable, `gish keys` reads `self.git` directly
-  (`git cat-file --batch`), so authentication degrades gracefully. Sessions still need
-  the daemon.
+1. `fancy` writes `COMMIT_EDITMSG`. It pre-fills the delta in the normal message format
+   (§6.1), followed by `#` comment lines showing the full stage-vs-BASE diff, the
+   repo, and who you are, git-commit style.
+2. It suspends the TUI and runs `$VISUAL`/`$EDITOR`, falling back to `vi` (vim on the Pi).
+   It's not sandboxed: `fancy` users are supers.
+3. Comments are stripped. An empty message aborts and keeps the stage.
+4. It sends an RPC: `Apply{repo, stage, base, message}`. The daemon, under the lock:
+   * runs a drift check (real == BASE?). If something moved, it refuses and `fancy`
+     offers **rebase stage onto current** (per ref: unchanged in stage → take the new
+     value; changed in both → conflict, which you pick);
+   * copies any new objects (stage `objects/` → repo, via `git fetch` from the stage of
+     the new tips);
+   * runs `git update-ref --stdin` with old-value checks for every ref (atomic, CAS);
+   * atomically renames `HEAD`, `description` and `config` into place;
+   * writes the meta commit **with your edited message, verbatim**, plus the standard
+     trailers (`Submitted-by`, `Session`);
+   * updates the anchor and removes the stage.
 
-Migration: `gish import-keys ~git/.ssh/authorized_keys` turns each
-`Name <id>` comment into an identity and moves the keys over, and
-`gish import-acl` sweeps every repo's `shell.*.permission` into `repos.toml`. During
-the transition the daemon falls back to repo-config ACLs when `repos.toml` has no
-entry.
+`:q!` discards the stage. The snapshot tree in the meta commit is always the
+authoritative record. The message is yours to write.
 
-### 5.3 Host-based, subdomain-sensitive ACL
+### 7.4 Screens
 
-Host patterns are matched against the **forward-confirmed** rDNS name (§6) on DNS
-label boundaries:
+The mockups from revision 1 still apply. The renames are `gish` → `fancy` in the title
+bar, which now shows `fancy ─ git.rapidcow.org ─ global` or `─ local: pub/gish.git [+]`.
 
-| pattern | matches | does not match |
-|---|---|---|
-| `ad.wisc.edu` | `ad.wisc.edu`, `x.y.ad.wisc.edu` | `bad.wisc.edu`, `wisc.edu` |
-| `local` | `RCs-T480s.local` | `localhost` |
-| `=RPi-4B.local` | exactly that name | `x.RPi-4B.local` |
-| `100.64.0.0/10` | any peer IP in the CIDR | — |
-| `unresolved` | peers with no FCrDNS name | — |
-| `*` | everything | — |
-
-Evaluation:
-
-1. Collect matching rules from: key-level → identity-level → global `hosts.toml`.
-2. **The most specific match wins.** Specificity is the label count for names and the
-   prefix length for CIDRs (an exact `=` name beats any suffix). The earlier level wins
-   a tie, and within a level, `deny` beats `allow`.
-3. No match at all → `hosts.toml` `default` (ship it as `deny`).
-
-That way `allow = ["local"]` permits every mDNS host in one go and
-`deny = ["ad.wisc.edu"]` bans a whole campus domain in one go, while
-`allow = ["=my-lab-pc.ad.wisc.edu"]` can still punch one hole through the deny.
-
-Case-insensitive. The `CANON_CASE` table moves to `config.toml` as display-only
-data and never affects matching.
-
-> Trust note: `.local` names come from your pinned tailnet resolvers, not mDNS
-> multicast, so they are only as trustworthy as those resolvers. For anything
-> security-critical, pair a name rule with the tailnet CIDR
-> (`allow = ["100.64.0.0/10"]`), which sshd enforces via `from=`.
-
-### 5.4 Repo permission letters
-
-These are unchanged: `r w x a s`. Two fixes come along:
-
-* **`a` (append-only) is enforced for receive-pack.** Today the `update` hook only
-  guards `refs/info/*`, so an `a`-only identity can force-push. As far as I can tell,
-  `a` only bites for git-annex via `GIT_ANNEX_SHELL_APPENDONLY`. The new `pre-receive`
-  rejects non-fast-forward updates and deletions unless the identity has `w`.
-* `refs/info/*` writes still require `s`. The meta-ref and anchor can't be pushed at all
-  except by gishd.
-
-Global `role = "super"` is separate from per-repo `s`. Only a global super gets a PTY,
-the shell, the admin screens, key management and repo creation. Per-repo `s` keeps its
-meaning: it may run `setacl`/`describe`/`setbranch` on *that* repo, and may now also
-roll it back (§8).
+* **repos** (global): path, HEAD, last push (who@host, age), mirror on/off, lock
+  state. `c`/`:new` opens `fancy-new`.
+* **new**: a form for path (Tab completes by prefix), description (required unless
+  `:set blank`), default branch, object format, mirror meta in repo (default from
+  config), template and initial ACL. It shows the plan, and `ZZ` creates it. That's
+  `~/bin/init`'s parameters with nothing to remember.
+* **meta** (local): the meta history from `info.git` `refs/meta/<path>`. The bottom pane
+  shows the selected entry's message, or its diff against **the stage**. `R` stages
+  a rollback to that entry.
+* **audit** (global): a merged timeline of every `refs/meta/*` in `info.git`
+  (newest first, prefix-searchable by repo path), plus `:drift` to scan all repos for
+  out-of-band changes.
+* **ids**: identities × keys with last-seen host/age. `⚠` marks keys whose last-seen
+  host is now denied. `Space`/`v` mark keys; `D` disable, `E` enable, `X` delete,
+  `A` add. These edits stage against `self.git`, and `:w` goes through the same
+  editor → commit flow.
+* **hosts**: global rules plus an evaluator: type a name or IP and see which rule wins
+  at each level.
+* **sessions**: live sessions and lock queues. `K` terminates a session, and its audit
+  still completes.
 
 ---
 
-## 6. rDNS with real TTLs
+## 8. rDNS with real TTLs
 
-* `hickory-resolver` configured with the same pinned nameservers (from
-  `config.toml`), `recurse` off, a 1 s timeout and 3 attempts.
-* **Forward-confirmed reverse DNS**: PTR → name(s), then A/AAAA → address set. The
-  name is accepted only if the peer address is *in* that set. The result is cached
-  for `min(PTR TTL, A/AAAA TTL)`, clamped to [30 s, 1 day]. NXDOMAIN and failures are
-  negatively cached using the SOA minimum, clamped to [10 s, 5 min].
-* Lookups for a session start in parallel with key validation. Host ACL evaluation
-  waits at most 1.5 s. Past that, the peer is treated as `unresolved` for ACL purposes
-  and the audit trailer is patched in when the answer arrives (receive-pack is running
-  meanwhile, so it's usually back in time).
-* The TUI shows the cache (`:dns`) with remaining TTL per entry and lets you flush one
-  entry or all of them.
+* `hickory-resolver` uses the `config.toml` nameservers.
+* **Forward-confirmed**: the A/AAAA set of the PTR name must *contain* the peer.
+* Positive results are cached for `min(PTR, A/AAAA TTL)`, clamped to 30 s–1 d.
+  Negative results are cached by SOA minimum, clamped to 10 s–5 min.
+* An ACL decision waits at most 1.5 s, then treats the peer as `unresolved`.
+* `nw-gishctl dns` lists the cache with remaining TTLs, and `dns flush [name]`
+  flushes it.
 
-> **Existing bug this replaces:** `bin/sh`'s `MY_gethostbyaddr` compares the
-> forward record with
-> `inet_aton($A->address) == $in_addr`. `==` is *numeric* comparison on packed
-> binary strings: both sides numify to 0 for almost every address (silently, since
-> `bin/sh` has no `use warnings`), so the forward-confirmation check
-> **passes for any PTR answer**. Today that only affects log prettiness. Once host
-> names drive ACLs it becomes a spoofing vector: anyone who controls the PTR for their
-> own IP could claim `RCs-T480s.tails.endfind.me`. The fix is `eq`, or in Rust, set
-> membership. It's worth patching in the Perl right now as a one-character fix. It also
-> only checks the first A/AAAA record, which breaks multi-homed hosts.
+> **Still open in the Perl:** `MY_gethostbyaddr` compares with `==` on packed
+> addresses, which is effectively always true, so forward confirmation never rejects
+> anything. Change `==` to `eq` (two places) in `bin/sh` regardless of this project.
 
 ---
 
-## 7. The TUI
+## 9. Meta storage: central `info.git`, optional in-repo mirror
 
-`ratatui` with no colour dependence: hierarchy comes from box drawing, reverse
-video, bold/underline and dim, and everything stays readable with `TERM=vt100` or
-`NO_COLOR`. Colour is an optional accent only.
+* **`~git/my/self/info.git` records every managed repo, always.** Each repo has its
+  own ref, named after its path:
 
-### 7.1 Global keys (vi)
+  ```
+  refs/meta/pub/gish.git
+  refs/meta/pub/dotfiles.git
+  refs/meta/usr/ethan/backup.git
+  refs/meta/my/self.git
+  ```
 
-| keys | action |
-|---|---|
-| `j` `k` / `↓` `↑` | move |
-| `gg` `G` | top / bottom |
-| `^d` `^u` / `^f` `^b` | half / full page |
-| `h` `l` / `Enter` | back / drill in |
-| `H` `M` `L` | screen top / middle / bottom |
-| `/` | **prefix search** (below) |
-| `n` `N` | next / previous match |
-| `Space` | toggle mark; `v` visual-line range mark; `V` clear marks |
-| `:` | command line (completion on `Tab`) |
-| `u` / `^r` | undo / redo a staged edit |
-| `:w` | **commit staged edits** (opens a message editor; pre-filled summary) |
-| `:q` `:q!` `ZZ` `ZQ` | leave screen (refuses with unsaved edits unless `!`) / write+quit / quit |
-| `?` | context help (overlay lists every binding on this screen) |
-| `!` | super shell (§7.6) |
-| `^l` | redraw |
-| `1`–`5` | jump to top-level tabs |
-
-Edits on admin screens are **staged, like a vim buffer.** The title shows `[+]`,
-and `:w` turns all staged edits into *one* `self.git` commit (or one meta commit for
-repo-local changes). Leaving with unsaved changes asks the vim question. That makes
-"what did I just change" reviewable before it exists, and produces one atomic audit
-entry per intent.
-
-### 7.2 Prefix search (no fuzzy)
-
-* `/` opens a one-line prompt at the bottom. As you type, the list narrows to rows
-  whose **search key starts with the typed text** (case-insensitive unless the query
-  contains an uppercase letter, like vim's `smartcase`).
-* The search key is the row's primary column: the repo path, identity id, key label
-  or meta commit subject. The matched prefix is drawn **underlined**.
-* Segment anchoring: a query containing `/` matches path segments
-  positionally, so `pu/do` matches `pub/dotfiles.git`
-  (each segment is a prefix of the corresponding segment). It's still strictly
-  prefix logic, never subsequence matching.
-* `Tab` extends the query to the **longest common prefix** of the remaining matches,
-  like shell completion. With one match left, `Tab` completes it and `Enter` opens it.
-* `Enter` keeps the filter and returns to normal mode (the filter shows in the status
-  line as `/pub/do`). `Esc` clears it. `n`/`N` walk matches when the filter is set to
-  highlight-only mode (`:set nofilter`).
-* Implementation: the rows are kept sorted, so a prefix query is a binary search for the
-  lower bound plus a scan while the prefix still matches. That's O(log n + k) and
-  instant for thousands of repos.
-
-### 7.3 Screens
-
-**[1] Repos**
-
-```
-┌ gish ─ rpi-4b ─────────────────────────────────── ethan (super) ─ 3 sessions ┐
-│ 1 Repos   2 Identities   3 Hosts   4 Sessions   5 Log                         │
-├───────────────────────────────────────────────────────────────────────────────┤
-│  PATH                        HEAD     LAST PUSH                 META    LOCK   │
-│  pub/dotfiles.git            master   2h  ethan@RCs-T480s       int      ·     │
-│▌ pub/gish.git                main     4m  ethan@RCs-MacBook-Pro ext   ◆ push  │
-│  pub/notes.git               master   3d  rc-ci@cooper          int      ·     │
-│  usr/ethan/backup.git        master   9d  ethan@RPi-4B          ext      ·     │
-│  usr/ethan/photos.git  annex master  21d  ethan@Pixel-9-Pro     int      ·     │
-│                                                                               │
-├─ pub/gish.git ────────────────────────────────────────────────────────────────┤
-│ Custom git-shell, ACL tools and repo meta-ref hooks                           │
-│ ACL  ethan rwxs · rc-ci r · DEFAULT -        meta 418 commits (ext)            │
-│ ◆ receive-pack by ethan from 100.83.157.49 (RCs-MacBook-Pro.tails…) 4s, 1 queued │
-├───────────────────────────────────────────────────────────────────────────────┤
-│ /pub/g█                                                     2/5  c:create ?:help│
-└───────────────────────────────────────────────────────────────────────────────┘
-```
-
-Keys: `l`/`Enter` repo detail, `c` create, `a` ACL editor, `d` describe,
-`b` set branch, `m` meta log, `!` shell with `cwd` set to the repo.
-
-**Repo detail → Meta log (rollback)**
-
-```
-┌ pub/gish.git ─ meta: refs/info/rpi-self (external: ~git/my/self/pub/gish.git) ┐
-│  #   WHEN              WHO                    SUBJECT                          │
-│ 418  4m   ago          ethan@RCs-MacBook-Pro  Receive pack via ssh transport   │
-│ 417  1d   ago          ethan@RCs-T480s        git shell: describe              │
-│▌416  2d   ago          ethan@RCs-T480s        Receive pack via ssh transport   │
-│ 415  2d   ago          gishd                  out-of-band change detected      │
-│ 414  9d   ago          ethan@RPi-4B           ⟲ rollback to #409               │
-├─ #416 ───────────────────────────────────────── diff vs CURRENT (would change) ┤
-│  refs/heads/main        9a6b7fc → d3ed50f     (−1)                            │
-│  refs/heads/tui         (absent) → 2ad60c3    (create)                        │
-│  description            "Custom git-shell…" → (same)                          │
-│  HEAD                   refs/heads/main → (same)                              │
-├───────────────────────────────────────────────────────────────────────────────┤
-│ R:rollback to #416   Tab:toggle message/diff   y:yank hash   /:prefix   ?:help │
-└───────────────────────────────────────────────────────────────────────────────┘
-```
-
-**Repo create** (`c`): a form, `j`/`k` between fields, `i`/`Enter` to edit a field,
-`Tab` completes paths
-
-```
-┌ create repository ────────────────────────────────────────────────────────────┐
-│  Path            pub/new-thing.git█           (pub/ = ~ , usr/<u>/ = ~<u>)      │
-│  Description     A thing that is new           (required; :set blank to skip)  │
-│  Default branch  master                        [master] main  other…          │
-│  Object format   sha1                          [sha1] sha256                   │
-│  Meta-ref        external → ~git/my/self/pub/new-thing.git   [ext] int  none   │
-│  Template        /srv/git/template                                            │
-│  ACL             ethan rwxs   (you)                                           │
-│                  DEFAULT -                         + add identity…            │
-├─ will run ────────────────────────────────────────────────────────────────────┤
-│  git init --bare --template=/srv/git/template pub/new-thing.git               │
-│  write description; repos.toml += [pub/new-thing.git]; init meta + anchor     │
-├───────────────────────────────────────────────────────────────────────────────┤
-│ ZZ:create   ZQ:cancel                                                         │
-└───────────────────────────────────────────────────────────────────────────────┘
-```
-
-No more `~/bin/init` parameters to remember. The defaults come from
-`config.toml [create]`, and the form *is* the documentation.
-
-**[2] Identities**: the identity-centric view you asked for
-
-```
-┌ Identities ──────────────────────────────────────────────────────────────────┐
-│  ID            ROLE   KEYS  LAST SEEN                       REPOS (r/w/s)     │
-│▌ ethan         super  5/6   4m   RCs-MacBook-Pro.tails…     41 / 38 / 36      │
-│  rc-ci         user   1/1   3d   cooper.tails.endfind.me     3 /  0 /  0      │
-│  laptop-old    user   0/2   211d ad-xyz.ad.wisc.edu   ⚠      2 /  2 /  0      │
-├─ ethan ─ keys ───────────────────────────────────────────────────────────────┤
-│  [ ] RCs-T480s       ed25519  SHA256:Qm9v…  active    2h   RCs-T480s.tails…   │
-│  [x] RCs-T480        ed25519  SHA256:Zm9v…  active  402d   ad-12.ad.wisc.edu ⚠│
-│  [x] Pixel-9-Pro     ed25519  SHA256:b2xk…  disabled  61d  —                  │
-│  [ ] RCs-iPad        ecdsa    SHA256:aXBh…  active    9d   RCs-iPad.local     │
-├─ host rules ─────────────────────────────────────────────────────────────────┤
-│  allow tails.endfind.me · allow local · allow 100.64.0.0/10 · deny ad.wisc.edu│
-├──────────────────────────────────────────────────────────────────── [+] ─────┤
-│ Space:mark  D:disable marked  E:enable  X:delete  A:add key  e:edit rules  :w │
-└──────────────────────────────────────────────────────────────────────────────┘
-```
-
-* `⚠` marks a key whose last-seen host **would be denied by the current rules**. That's
-  the "which machines still have access when I can't prove they should" view.
-  `:filter stale 180d` narrows to keys unused for 180 days.
-* `A` (add key) takes a pasted `ssh-ed25519 …` line, or `@url` to fetch one, shows the
-  fingerprint and asks for a label. It's staged until `:w`.
-* `:new-identity` is a small form: id, name, email, role, initial rules.
-
-**[3] Hosts**: global `hosts.toml` rules, plus a live "who would be allowed"
-evaluator. Type a name or IP and see which rule wins at each level and why.
-
-**[4] Sessions**: live daemon sessions and the lock queue. `K` asks the daemon to
-terminate a session; the audit still runs.
-
-**[5] Log**: tail of the daemon log and the `self.git` history, prefix-searchable.
-
-### 7.4 Command line (`:`)
-
-`:create`, `:acl <id> <perm>`, `:describe …`, `:branch …`, `:rollback #416`,
-`:disable <fp|label>`, `:dns [flush [name]]`, `:set [no]filter`, `:shell`, `:w`,
-`:q`. `Tab` completes command names, repo paths (by prefix, naturally), identity ids
-and key labels.
-
-### 7.5 Non-super users
-
-They get no TUI. Their ssh command surface is today's one (`getacl`, `listacl`,
-`setacl`, `describe`, `setbranch`, `whoami`, `myip`, `locale`, git transports, annex),
-now served by the daemon. A no-command login shows the same "Hello, you've
-successfully authenticated" message.
-
-### 7.6 The super shell
-
-* `ssh -t git@rpi-4b` as a global super opens the TUI. `!` or `:shell` drops into
-  `/bin/ash` on the same PTY, and exiting the shell returns to the TUI.
-  `ssh -t git@rpi-4b shell` goes straight to the shell.
-* The environment is `gish.c`'s cleaned environment plus `GIT_AUTHOR_NAME/EMAIL` and
-  `GIT_COMMITTER_*` from the identity, `PATH` with `gish` first, and `GISH_SESSION`.
-* Inside the shell, run `gish` (no args) in any directory:
-  * if the cwd is inside a git dir, the TUI opens **directly on that repo's meta log**;
-  * otherwise it opens the repo list, pre-filtered to the cwd as a prefix.
-* A one-line prompt hint (`PS1` via `ENV=`) shows `[repo: pub/gish.git]` when the cwd
-  is a git dir.
-* When the shell exits, the daemon runs drift detection (§4.4) over every repo touched
-  during the session. "Touched" means a ref mtime newer than the session start, which
-  is cheap.
-* Optional: `config.toml [shell] record = true` records the PTY stream (the TUI is
-  already a PTY proxy) as an asciicast under `~git/var/sessions/`, with a pointer
-  trailer in any drift commit.
-
-The local setuid `gish` (today's `gish.c`) becomes the same binary. It does a uid check
-plus a group check, drops to git, and attributes the session to the caller's GECOS,
-as it does now.
+  Repos are told apart **by ref name only**. Commit messages are exactly what was
+  written (§6.1, §7.3), with no repo-name prefixes. Path segments that
+  `git check-ref-format` would reject are %-escaped. A repo may not be created at a path
+  that is a directory-prefix of another repo, which avoids ref D/F conflicts (and
+  repos-inside-repos).
+* **Mirror** (`[meta] mirror`, overridable per repo in `repos.toml`): when on,
+  `[meta] ref` (`refs/info/rpi-self`) inside the repo is kept **identical** to
+  `info.git`'s ref. These are the same commit objects, not copies. The daemon writes
+  the commit into `info.git`, then runs
+  `git -C <repo> fetch <info.git> refs/meta/<path>:<meta.ref>` **without `+`**, so
+  git itself refuses any non-fast-forward and the mirror can only ever move forward.
+  * Turning mirroring on later just fetches the whole history in.
+  * Turning it off leaves the in-repo ref where it is, frozen, and says so in a meta
+    commit.
+  * Either way, `uploadpack.hideRefs = refs/info` is set, so clients never see it.
+* Snapshot trees (packed-refs, config, description, HEAD) are written into `info.git`'s
+  object store. `store-meta`'s split between `top` (what to snapshot) and `repo`
+  (where the objects go) already supports this.
+* **Migration:** `nw-gishctl import-meta` fetches every existing
+  `refs/info/rpi-self` into `info.git` as `refs/meta/<path>`. Same objects, so the
+  mirror invariant holds from day one and no history is rewritten.
 
 ---
 
-## 8. Rollback
-
-The meta-ref stays monotonic. Rollback is an operation that *appends*.
-
-1. Pick meta commit `#N` in the TUI (or `:rollback <hash>`).
-2. The daemon parses `#N`'s tree: `packed-refs`, `HEAD`, `description`, `config`
-   (`pre-update` already runs `pack-refs --all`, so `packed-refs` is complete).
-3. It computes the plan against current refs and shows it, as in the mockup above.
-   Options: `refs only` (default) / `refs + HEAD` / `refs + HEAD + description` /
-   `everything` (config included; ACL keys inside config are skipped, since ACL lives
-   in `self.git`).
-4. Confirm by typing the target number (`416`), not just `y`.
-5. Under the exclusive lock: drift check, then a `git update-ref --stdin`
-   **transaction with old-value checks**, so it's atomic and refuses to run if
-   anything moved.
-6. Meta commit: `⟲ rollback to #416 (<hash>)`, with the full delta in the standard
-   format and a trailer `Rollback-to: <hash>`.
-7. Missing objects are reported per ref before anything is applied. With the anchor
-   chain (§4.5) this only happens for history that predates gishd.
-
-Rolling back a rollback is just another rollback.
-
----
-
-## 9. Externalized (hidden) meta-refs
-
-Per repo, `repos.toml` `meta = "internal" | "external" | "none"`:
-
-* **internal**: today's behaviour, `refs/info/rpi-self` inside the repo. The repo also
-  gets `uploadpack.hideRefs = refs/info` and `receive.hideRefs = refs/info`, so clients
-  don't even see it advertised.
-* **external**: meta commits and their snapshot blobs/trees live in
-  `~git/my/self/<repo-path>.git` (bare, created on demand), ref `refs/meta/main`.
-  `store-meta` already supports this split. Its `top` (what to snapshot) and `repo`
-  (where objects go) arguments differ, and the daemon's port keeps that. The
-  snapshotted repo carries nothing but `refs/info/anchor`.
-* `:meta externalize` and `:meta internalize` move the history (`git fetch` of the meta
-  ref between the two object stores, then delete the old ref), with a meta commit
-  recording the move.
-
-`self.git` itself is meta-tracked in its own history (its commits *are* the audit
-log), so it doesn't need a separate meta-ref.
-
----
-
-## 10. On-disk layout (git's HOME = /var/db/git)
+## 10. On-disk layout
 
 ```
-/var/db/git/
-  pub/ usr/...                 repos (unchanged)
-  my/self.git                  identities, keys, ACL, config        (§5.1)
-  my/self/<path>.git           externalized meta stores             (§9)
-  var/journal/                 pending audit entries                 (§4.3)
-  var/seen.json                last-seen per key
-  var/sessions/                optional PTY recordings
-  lock/                        flock files (same as today)
-/run/gishd/sock                daemon socket
-/var/log/git/gishd.log         log (same line format as shell.log, plus session id)
+/srv/git/bin/                 nw-gish nw-gishd nw-gish-keys nw-gish-hook nw-gishctl fancy fancy-* (+ old scripts until cutover)
+/etc/nw-gish/config.toml      site config (root-owned)
+/etc/init.d/nw-gishd  /etc/conf.d/nw-gishd
+/var/db/git/                  git's HOME
+  pub/ usr/…                  repos
+  my/self.git                 identities, keys, ACL, host rules
+  my/self/info.git            central meta record (refs/meta/<path>)
+  var/journal/                pending audits
+  var/stage/<session>/        fancy staging git dirs
+  var/seen.json               last-seen per key
+  lock/                       flock files (as today)
+/run/nw-gishd/sock
+/var/log/git/nw-gishd.log
 ```
 
 ---
 
 ## 11. Phases
 
-Each phase leaves a working system and is cut over by changing one line in
-`sshd_config` (or `authorized_keys`), so rolling back means changing that line back.
+Each phase is cut over by changing one line (the sshd `command=`, or the
+`authorized_keys` entry), and switched back the same way.
 
-| # | Deliverable | Replaces |
-|---|---|---|
-| 1 | `gishd` + `gish serve`: dispatch, daemon-side locking, audit-by-diff, journal and recovery, TTL rDNS with fixed FCrDNS, anchor chain. Still reads today's `authorized_keys` comments and repo-config ACLs; still writes `refs/info/rpi-self` through the existing `store-meta`. | `bin/sh`, `post-receive`, `shell-audit`, lock code |
-| 2 | `self.git`, `gish keys`, importers, identity/host ACL, `pre-receive` with `a` enforcement, native Rust `store-meta` port (byte-identical output, verified against the Perl on a corpus of real repos) | `authorized_keys` parsing, `*acl` commands, `update` hook, perl deps |
-| 3 | TUI, read-only: tabs, prefix search, meta log with diffs, identities/keys with last-seen and ⚠ | — |
-| 4 | TUI mutations: staged edits + `:w`, create-repo form, key add/disable/delete, ACL editor, describe/branch, rollback | `bin/init`, `bin/setacl` |
-| 5 | Super shell + `gish` in-repo launch, drift detection, session recording, external meta + move, setuid `gish` | `gish.c` |
-
-After phase 2, the APKBUILD `depends` shrinks to `git openssh-server` (plus
-`python3` only while `git-annex-shell` stays Python).
+| # | Deliverable |
+|---|---|
+| 1 | Workspace skeleton, `config.toml`, OpenRC unit, APKBUILD. `nw-gishd` + `nw-gish`: dispatch, locking, audit-by-diff, journal and recovery, FCrDNS with TTL cache, anchor chain. Still reads today's `authorized_keys` comments and repo-config ACLs, and writes meta through the existing Perl `store-meta` into `info.git` + mirror. Tag rendering (§6.1). |
+| 2 | `self.git`, `nw-gish-keys`, `nw-gish-hook` (real append-only), importers, host ACL. Native `store-meta` port, checked byte-for-byte against the Perl on real repos. |
+| 3 | `fancy`, read-only: global/local modes, `repos`, `meta`, `audit`, `ids`, `hosts`, `sessions`, prefix search. |
+| 4 | `fancy` edits: staging dirs, editor → commit → apply, rebase-on-drift, swap-file recovery, `fancy-new`, rollback, key/ACL editing. |
+| 5 | Super PTY sessions via `nw-gish`, end-of-session drift detection, optional session recording. |
 
 ---
 
 ## 12. Open questions
 
-1. **Rust OK?** (Python is the fallback; the design doesn't change, only §1.)
-2. `self.git` is daemon-write-only. Should a global super still be allowed to
-   `git push` to it from a laptop (validated by the daemon in `pre-receive`)? That's
-   handy for bulk edits in `$EDITOR`.
-3. Should `seen.json` (last-seen per key) be committed to `self.git` periodically
-   (say, daily) for history, or stay purely ephemeral?
-4. Should per-repo `s` holders get rollback, or only global supers?
-5. Default for new repos: external or internal meta?
+1. When you said "access to all these commands NOT committed globally", I've taken
+   that to mean **installed in `/srv/git/bin` (git's PATH), not `/usr/bin`**, with
+   local uid git treated as super (§3.2). Is that right?
+2. May a global super `git push` to `self.git` directly (validated in `pre-receive`),
+   for bulk edits in `$EDITOR`?
+3. Should per-repo `s` holders be able to roll back, or only global supers?
+4. Should the last-seen data per key be committed periodically, or stay temporary?
