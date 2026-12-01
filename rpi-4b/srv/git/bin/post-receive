@@ -21,6 +21,10 @@
 use strict;
 use warnings;
 
+# nw-gishd audits receive-pack itself (by diffing refs before and after),
+# so stand down rather than write a second meta commit.
+exit 0 if $ENV{NW_GISHD_AUDIT};
+
 use File::Spec;
 use IPC::Open2;
 use Socket qw(:crlf);
