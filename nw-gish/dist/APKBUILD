@@ -1,0 +1,56 @@
+# Maintainer: Nobody <devnull@localhost.invalid>
+#
+# nw-gish: the new git shell (nw-gish), its daemon (nw-gishd) and
+# nw-gishctl.  Built straight from the checkout this file lives in.
+#
+# Phase 1 still leans on the git-shell package: store-meta (Perl),
+# the repository template and hooks, and the command scripts.
+pkgname=nw-gish
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="new git shell: nw-gish, nw-gishd, nw-gishctl"
+url="TODO"
+arch="all"
+license="custom"
+depends="git git-shell"
+makedepends="cargo"
+subpackages="$pkgname-openrc"
+# !fhs: installs under /srv/git like git-shell does.
+# net: prepare() fetches crates (the aports convention for cargo).
+options="!fhs net"
+source=""
+builddir="$srcdir/$pkgname-$pkgver"
+
+prepare() {
+	default_prepare
+	mkdir -p "$builddir"
+	top="$startdir/.."
+	cp -a "$top"/Cargo.toml "$top"/Cargo.lock "$top"/rustfmt.toml \
+		"$top"/crates "$top"/bin "$top"/dist "$builddir"/
+	cd "$builddir"
+	cargo fetch --target="$CTARGET" --locked
+}
+
+build() {
+	cd "$builddir"
+	cargo build --frozen --release
+}
+
+check() {
+	cd "$builddir"
+	cargo test --frozen
+}
+
+package() {
+	cd "$builddir"
+	# Only git's PATH: never /usr/bin or /usr/local/bin.
+	for b in nw-gish nw-gishd nw-gishctl; do
+		install -D -m 0755 target/release/$b "$pkgdir"/srv/git/bin/$b
+	done
+	install -D -m 0644 dist/config.toml "$pkgdir"/etc/nw-gish/config.toml
+	install -D -m 0755 dist/nw-gishd.initd "$pkgdir"/etc/init.d/nw-gishd
+	install -D -m 0644 dist/nw-gishd.confd "$pkgdir"/etc/conf.d/nw-gishd
+	# [server] cmd: the commands clients may name.  Until phase 2 makes
+	# them native, that's git-shell's git-shell-commands/.
+	ln -s git-shell-commands "$pkgdir"/srv/git/cmd
+}

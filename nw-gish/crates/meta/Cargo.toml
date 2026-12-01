@@ -1,0 +1,8 @@
+[package]
+name = "gish-meta"
+description = "meta-ref store: delta messages, info.git, mirror, anchor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gish-core.workspace = true

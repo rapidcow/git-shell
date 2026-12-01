@@ -1,0 +1,10 @@
+[package]
+name = "gish-core"
+description = "config, paths, git helpers, ACL and identity for nw-gish"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+libc.workspace = true

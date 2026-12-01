@@ -1,0 +1,56 @@
+# /etc/nw-gish/config.toml -- site configuration for nw-gish / nw-gishd.
+#
+# Root-owned on purpose: the git user (and so an admin's shell) must not
+# be able to widen the policy that governs it.  Every key is optional;
+# what is shown here is the default unless marked "site".
+
+[server]
+hostname = "git.rapidcow.org"            # site
+aliases  = ["rpi-4b.local"]              # site
+home     = "/var/db/git"                 # git's $HOME: repositories, my/, var/, lock/
+libexec  = "/srv/git"                    # template/
+bin      = "/srv/git/bin"                # programs
+cmd      = "/srv/git/cmd"                # what clients may name over ssh
+path     = "/usr/local/bin:/usr/bin:/bin"  # PATH for everything spawned for a client
+
+[meta]
+ref        = "refs/info/rpi-self"        # in-repository mirror of the meta history
+store      = "my/self/info.git"          # central record of every repository
+mirror     = true                        # per repository: git config nwgish.mirror
+store_meta = "/srv/git/bin/store-meta"
+
+[admin]
+repo = "my/self.git"                     # `s` on this repository = admin
+
+[dns]
+nameservers = ["100.83.157.49", "100.115.212.41", "100.76.12.54", "100.100.100.100"]  # site
+timeout_ms  = 1000
+attempts    = 3
+recurse     = false
+system_fallback = true                   # unconfirmed names, display only
+canon_case  = [                          # site; display only
+  "RCs-T480s", "RCs-T480", "RCs-MacBook-Pro", "RCs-iPhone", "RCs-iPad",
+  "RCs-Tab-S7", "Pixel-9-Pro", "cooper", "RPi-4B", "RPi-02w",
+]
+canon_zones = ["tails.endfind.me", "local"]  # site
+min_ttl     = 30
+max_ttl     = 86400
+neg_min_ttl = 10
+neg_max_ttl = 300
+
+[lock]
+timeout = 120
+dir     = "lock"
+
+[create]
+default_branch = "master"
+object_format  = "sha1"
+template       = "/srv/git/template"
+
+[log]
+path = "/var/log/git/nw-gishd.log"
+
+[daemon]
+socket  = "/run/nw-gishd/sock"
+journal = "var/journal"
+drain   = 60                             # seconds to finish sessions on stop

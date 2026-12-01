@@ -1,0 +1,9 @@
+[package]
+name = "nw-gishctl"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gish-core.workspace = true
+gish-proto.workspace = true
+libc.workspace = true

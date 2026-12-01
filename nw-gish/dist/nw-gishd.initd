@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+
+name="nw-gishd"
+description="new git shell daemon"
+
+supervisor=supervise-daemon
+command="/srv/git/bin/nw-gishd"
+command_args="${NW_GISHD_OPTS}"
+command_user="git:git"
+respawn_delay=1
+respawn_max=0
+# nw-gishd drains running pushes before exiting; give it the time.
+retry="TERM/${NW_GISHD_DRAIN:-75}/KILL/5"
+output_log="/var/log/git/nw-gishd.out"
+error_log="/var/log/git/nw-gishd.err"
+extra_started_commands="reload"
+
+depend() {
+	need localmount
+	after net firewall tailscale
+	use dns logger
+}
+
+start_pre() {
+	checkpath -d -m 0750 -o git:git /run/nw-gishd
+	checkpath -d -m 0750 -o git:git /var/log/git
+}
+
+reload() {
+	ebegin "Flushing ${name} DNS cache"
+	${supervisor} ${RC_SVCNAME} --signal HUP
+	eend $?
+}

@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "bin/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+libc = "0.2"
+gish-core = { path = "crates/core" }
+gish-proto = { path = "crates/proto" }
+gish-dns = { path = "crates/dns" }
+gish-meta = { path = "crates/meta" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

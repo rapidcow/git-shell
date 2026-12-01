@@ -1,0 +1,6 @@
+# Options for nw-gishd, e.g. "--config /etc/nw-gish/config.toml -v"
+NW_GISHD_OPTS=""
+
+# Seconds supervise-daemon waits after SIGTERM before SIGKILL.  Keep it
+# above [daemon] drain in config.toml.
+NW_GISHD_DRAIN=75

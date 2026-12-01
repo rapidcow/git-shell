@@ -1,0 +1,13 @@
+[package]
+name = "nw-gishd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gish-core.workspace = true
+gish-proto.workspace = true
+libc.workspace = true
+gish-dns.workspace = true
+gish-meta.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "gish-proto"
+description = "nw-gishd socket protocol: framed JSON plus SCM_RIGHTS fd passing"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+gish-core.workspace = true

@@ -1,0 +1,8 @@
+[package]
+name = "gish-dns"
+description = "forward-confirmed reverse DNS with a TTL cache"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc.workspace = true

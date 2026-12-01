@@ -99,7 +99,7 @@ shell, can't quietly widen the policy that governs it.
 hostname = "git.rapidcow.org"       # shown in clone URLs, motd, fancy's title bar
 aliases  = ["rpi-4b.local"]         # also accepted / displayed
 home     = "/var/db/git"            # git's $HOME, repo root
-libexec  = "/srv/git"               # template/, git-shell-commands/
+libexec  = "/srv/git"               # template/
 
 [meta]
 ref    = "refs/info/rpi-self"       # name of the in-repo mirror ref (§9)
@@ -209,7 +209,7 @@ write every repo. It just means `fancy`, `nw-gishctl` and friends all work from 
 * **Dispatch:** identity lookup → host ACL (§5.3) → repo ACL → lock (§4) → spawn git
   in its own session/pgid, with today's environment variables (`REMOTE_USER`,
   `REMOTE_NAME`, `REMOTE_IDENT`, `REMOTE_USER_PERMISSION`, `SSH_CONNECTION_*`), so
-  `git-annex-shell` and the `git-shell-commands` keep working unchanged.
+  `git-annex-shell` and the `/srv/git/cmd` scripts keep working unchanged.
 * **Audit** (§6), **rDNS** (§8), **meta store** (§9).
 * **gc:** managed repos get `receive.autoGc=false`. The daemon runs `git gc --auto`
   after releasing the lock, which removes today's close-on-exec dance.
@@ -238,9 +238,20 @@ write every repo. It just means `fancy`, `nw-gishctl` and friends all work from 
 
 This part is unchanged from revision 1 apart from names and paths. In summary:
 
-* `self.git` `main`: `hosts.toml`, `identities/<id>.toml` (name, email,
-  `role = "super"|"user"`, host rules, `[[key]]` entries with `state = active|disabled`),
-  `repos.toml` (per-repo ACL letters + `mirror` override).
+* `self.git` `main`: `hosts.toml`, `identities/<id>.toml` (name, email, host rules,
+  `[[key]]` entries with `state = active|disabled`), `repos.toml` (per-repo ACL letters +
+  `mirror` override).
+* **Admin = the `s` bit on `my/self.git` itself.** There is no separate `role` field. Whoever
+  holds `s` on the repo that holds the ACLs can change the ACLs. That grants the PTY,
+  `fancy`, key management, repo creation, and a direct `git push` to `self.git` (validated
+  by `nw-gish-hook pre-receive`: the TOML must parse, keys must parse, and you can't remove
+  the last admin). `~git/my` is mode `0700`; the daemon creates it that way and re-checks
+  it on start.
+* **Per-repo `s` ≠ admin.** It keeps today's powers on that one repo (`setacl`, `describe`,
+  `setbranch`), plus **rollback**, which is what force-pushing `refs/info/rpi-self` let them
+  do anyway. But it's a plain command (`ssh git@host rollback pub/x.git <meta-commit>`),
+  never a TUI. `nw-gish-keys` emits `pty` only for admin keys, and `nw-gish` refuses a PTY
+  session from anyone else even if sshd allocated one.
 * Every key or ACL change is a commit, authored by the acting identity.
 * `self.git` is itself a managed repo, so its pushes and `fancy` commits are audited
   into `info.git` like any other repo's (§9).
@@ -535,12 +546,30 @@ Each phase is cut over by changing one line (the sshd `command=`, or the
 
 ---
 
-## 12. Open questions
+## 12. Decisions log
 
-1. When you said "access to all these commands NOT committed globally", I've taken
-   that to mean **installed in `/srv/git/bin` (git's PATH), not `/usr/bin`**, with
-   local uid git treated as super (§3.2). Is that right?
-2. May a global super `git push` to `self.git` directly (validated in `pre-receive`),
-   for bulk edits in `$EDITOR`?
-3. Should per-repo `s` holders be able to roll back, or only global supers?
-4. Should the last-seen data per key be committed periodically, or stay temporary?
+1. Install **only** into `/srv/git/bin` (programs) and `/srv/git/cmd` (the ssh-visible
+   commands, replacing `git-shell-commands/`). Never `/usr/bin` or `/usr/local/bin`.
+   Local uid git counts as admin.
+2. Admin = `s` on `my/self.git`, which may also push to it. `~git/my` is `0700`.
+3. Per-repo `s` may roll back that repo through a plain command, never a PTY or TUI.
+4. Last-seen per key is **ephemeral**: `~git/var/seen.json`, rewritten at most once a
+   minute, never committed. Commits stay event-bound (a push, an edit, a key change), not
+   time-bound. The daemon log already records every session with its key and peer, so
+   `seen.json` can be rebuilt from it.
+
+## 13. Phase 1 implementation notes
+
+* **No tokio, no hickory.** The daemon is std threads (a thread per session; there are
+  never more than a handful), and DNS is a small built-in client (PTR/A/AAAA over UDP,
+  name compression, SOA negative TTLs), about 300 lines that are easy to read. Runtime
+  crates: `serde`, `serde_json`, `toml`, `libc`.
+* The old `post-receive` hook stays installed in every repo's template. `nw-gishd` sets
+  `NW_GISHD_AUDIT=1` for receive-pack, and `bin/post-receive` exits early when it sees
+  that, so there's no double audit during cutover. Everything else in the hooks (the
+  `refs/info` guard in `update`, `post-update`) still runs.
+* The `cmd/` admin scripts still write their audit into the in-repo ref through
+  `shell-audit`. After they exit (under the lock), the daemon fast-forwards `info.git` from
+  the in-repo ref, so the two stay identical until those commands go native in phase 2.
+* `nw-gishctl lock <repo> -- cmd…` is audited too: it snapshots at lock and at release, and
+  records `Local change via nw-gishctl lock` with the command line as a trailer.
