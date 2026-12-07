@@ -1,10 +1,15 @@
 # nw-gish — new git shell, daemon, and `fancy`
 
-Status: **design draft, revision 2**. Nothing is implemented yet. Rust.
+Status: **design draft, revision 3** (phase 1 SSH path implemented; HTTP mTLS added for `git.rapidcow.org`). Rust.
 
 It replaces, eventually, `rpi-4b/srv/git/bin/{sh,post-receive,shell-audit,init,setacl}`
 and the `git-shell-commands/*acl` family. `gish.c` (the setuid launcher) stays: it
 already puts `/srv/git/bin` on `PATH`, which is all it needs to do.
+
+First production target is the internet-facing host **`git.rapidcow.org`**, where
+HTTPS mTLS (`nginx` + `git-http-backend`) is needed alongside SSH. Hosts like
+`rpi-4b` remain SSH-only and differ strictly through `/etc/nw-gish/config.toml`
+(hostname, `[meta] ref`, `[http]` disabled, etc.).
 
 ---
 
@@ -102,12 +107,21 @@ home     = "/var/db/git"            # git's $HOME, repo root
 libexec  = "/srv/git"               # template/
 
 [meta]
-ref    = "refs/info/rpi-self"       # name of the in-repo mirror ref (§9)
+ref    = "refs/info/rdk-self"       # in-repo mirror ref (§9): rdk-self on git.rapidcow.org, rpi-self on rpi-4b
 store  = "my/self/info.git"         # central record of ALL repos' meta (relative to home)
 mirror = true                       # default for new repos: also keep `ref` in the repo
 
 [admin]
 repo = "my/self.git"                # identities, keys, ACL, host rules (§5)
+
+[http]
+enabled         = true                          # enable mTLS Smart HTTP listener (git.rapidcow.org)
+socket          = "/run/nw-gishd/http.sock"     # separate from daemon.socket; 0660 git:nginx
+group           = "nginx"
+crl             = "/etc/nw-gish/client-crl.pem" # optional Root + PiPi CRL checked on disk
+identity_field  = "san_email"                   # SAN email:<identity>
+committer_name  = "HTTP Git"                    # configurable meta committer for HTTP pushes
+committer_email = "www@rdk.rapidcow.org"        # e.g. www@<nodename>.<domain>
 
 [dns]
 nameservers = ["100.83.157.49", "100.115.212.41", "100.76.12.54", "100.100.100.100"]
@@ -170,13 +184,15 @@ the DNS cache.
 
 ```
  ssh ──▶ sshd ──AuthorizedKeysCommand──▶ nw-gish-keys ─┐
-          │                                             │  /run/nw-gishd/sock
+          │                                             │  /run/nw-gishd/sock (0600 git:git)
           └─ command= ──▶ nw-gish ══ fds 0,1,2 (SCM_RIGHTS) ═▶ nw-gishd ──spawn──▶ git-receive-pack
-                            (waits for exit code)          │                           └ pre-receive: nw-gish-hook ─▶ nw-gishd
-                                                           ├ lock table + flock files
-                                                           ├ rDNS cache (TTL)
-                                                           ├ journal   ~git/var/journal/
-                                                           └ meta writer ─▶ ~git/my/self/info.git (+ in-repo mirror)
+                                                               │   │                 └ pre-receive: nw-gish-hook ─▶ nw-gishd
+ https ──▶ nginx (mTLS: Root+PiPi CA, CRL)                     │   └────spawn──▶ git-http-backend
+             └─ X-SSL-Client-Cert ──▶ /run/nw-gishd/http.sock ─┤
+                                        (0660 git:nginx)       ├ lock table + flock files
+                                                               ├ rDNS cache (TTL)
+                                                               ├ journal   ~git/var/journal/
+                                                               └ meta writer ─▶ ~git/my/self/info.git (+ in-repo mirror)
  local: gish (setuid C) ─▶ ash as git ─▶ fancy / nw-gishctl ──RPC──▶ nw-gishd
 ```
 
@@ -213,6 +229,60 @@ write every repo. It just means `fancy`, `nw-gishctl` and friends all work from 
 * **Audit** (§6), **rDNS** (§8), **meta store** (§9).
 * **gc:** managed repos get `receive.autoGc=false`. The daemon runs `git gc --auto`
   after releasing the lock, which removes today's close-on-exec dance.
+
+### 3.4 HTTP mTLS (`nginx` + `git-http-backend`, `git.rapidcow.org`)
+
+For environments where SSH is blocked or too risky—particularly when sharing
+repositories with untrusted external parties—`nw-gishd` exposes **stateless
+Smart HTTP push/pull only** (`git-upload-pack` and `git-receive-pack`). No admin
+commands (`cmd/`), `git-annex-shell`, or PTY/`fancy` access exist over HTTP.
+
+1. **PKI & Trust Chain (`homenet-pki`):**
+   * The server's own HTTPS certificate (`ssl_certificate`) remains a standard
+     public cert so `git` clients trust the server without custom root installs.
+   * Client authentication uses a **custom private CA bundle** (`ssl_client_certificate`,
+     **never** the OS trust store): `homenet-pki` `Root CA` (`root/cacert.pem`) as the
+     trusted anchor and **`PiPi CA`** (`pipi/cacert.pem`, `[ CA_pipi ]`) as the
+     signing intermediate (`ssl_verify_client on; ssl_verify_depth 2;`).
+   * Client CSRs are signed by `PiPi CA` with `copy_extensions = none` (untrusted
+     CSR attributes/extensions are discarded), `basicConstraints = CA:FALSE`,
+     `keyUsage = digitalSignature` (at minimum), **`extendedKeyUsage = clientAuth`**,
+     and **`subjectAltName = email:<identity>`**.
+   * **Revocation:** Root and PiPi CRLs (`ssl_crl` in `nginx`, plus optional
+     `[http] crl` checked directly by `nw-gishd` by mtime) are synced to the
+     server so temporary or discarded client certs can be revoked immediately.
+
+2. **Proxy & Socket Isolation:**
+   * `nginx` terminates TLS, validates the chain and CRL, overwrites
+     `X-SSL-Client-Verify`, `X-SSL-Client-Cert` (`$ssl_client_escaped_cert`), and
+     `X-Real-IP` (`$remote_addr`), and proxies to `/run/nw-gishd/http.sock`.
+   * `/run/nw-gishd/http.sock` (`0660 git:nginx`) is **strictly separate** from
+     `/run/nw-gishd/sock` (`0600 git:git`). The HTTP socket only accepts Smart HTTP
+     requests and never accepts `Session`, `Lock`, `Sync`, or admin RPCs.
+
+3. **Certificate Verification & Identity Extraction (`nw-gishd`):**
+   * Requires `X-SSL-Client-Verify: SUCCESS` and a valid percent-decoded leaf PEM.
+   * Verifies X.509 `keyUsage` (`digitalSignature` when present) and
+     `extendedKeyUsage` contains `id-kp-clientAuth` (`1.3.6.1.5.5.7.3.2`).
+   * Checks the synced CRL (if configured) against the cert's serial and issuer.
+   * Extracts `<identity>` from the configured field (default `SAN email:<identity>`,
+     with `Subject CN` as display name if present) → sets `REMOTE_USER`,
+     `REMOTE_NAME`, and `REMOTE_IDENT`, and resolves `X-Real-IP` via `gish-dns`.
+
+4. **Dispatch, ACL, Locking, and Audit:**
+   * The repository path is normalized with `check_directory`; internal admin/meta
+     repos (`[admin] repo`, `[meta] store`) are unconditionally refused over HTTP.
+   * Only `GET .../info/refs?service=git-{upload,receive}-pack`,
+     `POST .../git-upload-pack` (`R_OK`), and `POST .../git-receive-pack`
+     (`W_OK | A_OK`) are routed to `git-http-backend` (`GIT_HTTP_EXPORT_ALL=1`,
+     `-c http.receivepack=true`). Repos shared with untrusted parties should leave
+     `shell.permission` unset so unknown certs are denied by default.
+   * `POST .../git-receive-pack` takes the same per-repo FIFO lock + `flock`,
+     journal entry, before/after ref snapshot, `NW_GISHD_AUDIT=1`, `store-meta`
+     commit, mirror fetch, GC anchor, and background `gc --auto` as SSH.
+   * Meta commits record `"Receive pack via http transport"` with the cert's
+     identity as author and the configurable `[http] committer_name` /
+     `committer_email` (e.g. `www@<nodename>.<domain>`) as committer.
 
 ---
 
@@ -493,7 +563,8 @@ bar, which now shows `fancy ─ git.rapidcow.org ─ global` or `─ local: pub/
   that is a directory-prefix of another repo, which avoids ref D/F conflicts (and
   repos-inside-repos).
 * **Mirror** (`[meta] mirror`, overridable per repo in `repos.toml`): when on,
-  `[meta] ref` (`refs/info/rpi-self`) inside the repo is kept **identical** to
+  `[meta] ref` (configurable per site: e.g. `refs/info/rdk-self` on `git.rapidcow.org`,
+  `refs/info/rpi-self` on `rpi-4b`) inside the repo is kept **identical** to
   `info.git`'s ref. These are the same commit objects, not copies. The daemon writes
   the commit into `info.git`, then runs
   `git -C <repo> fetch <info.git> refs/meta/<path>:<meta.ref>` **without `+`**, so
@@ -526,6 +597,8 @@ bar, which now shows `fancy ─ git.rapidcow.org ─ global` or `─ local: pub/
   var/seen.json               last-seen per key
   lock/                       flock files (as today)
 /run/nw-gishd/sock
+/run/nw-gishd/http.sock       # optional HTTP mTLS socket (0660 git:nginx)
+/etc/nw-gish/client-crl.pem   # optional synced Root + PiPi CRL
 /var/log/git/nw-gishd.log
 ```
 
@@ -539,6 +612,7 @@ Each phase is cut over by changing one line (the sshd `command=`, or the
 | # | Deliverable |
 |---|---|
 | 1 | Workspace skeleton, `config.toml`, OpenRC unit, APKBUILD. `nw-gishd` + `nw-gish`: dispatch, locking, audit-by-diff, journal and recovery, FCrDNS with TTL cache, anchor chain. Still reads today's `authorized_keys` comments and repo-config ACLs, and writes meta through the existing Perl `store-meta` into `info.git` + mirror. Tag rendering (§6.1). |
+| 1b | HTTP mTLS (`git.rapidcow.org` first): separate `http.sock`, X.509 PEM check (`clientAuth` EKU + `digitalSignature`), CRL check, `SAN email:<identity>`, configurable `[meta] ref` (`refs/info/rdk-self`) and HTTP committer (`www@<nodename>.<domain>`), `git-http-backend` wrapped in the §4/§6 lock + audit pipeline. |
 | 2 | `self.git`, `nw-gish-keys`, `nw-gish-hook` (real append-only), importers, host ACL. Native `store-meta` port, checked byte-for-byte against the Perl on real repos. |
 | 3 | `fancy`, read-only: global/local modes, `repos`, `meta`, `audit`, `ids`, `hosts`, `sessions`, prefix search. |
 | 4 | `fancy` edits: staging dirs, editor → commit → apply, rebase-on-drift, swap-file recovery, `fancy-new`, rollback, key/ACL editing. |
@@ -557,6 +631,13 @@ Each phase is cut over by changing one line (the sshd `command=`, or the
    minute, never committed. Commits stay event-bound (a push, an edit, a key change), not
    time-bound. The daemon log already records every session with its key and peer, so
    `seen.json` can be rebuilt from it.
+5. **HTTP mTLS is for `git.rapidcow.org` first** and is **stateless push/pull only**
+   (untrusted external clients; no `cmd/` or PTY). `nginx` verifies the custom
+   `homenet-pki` Root + `PiPi CA` chain + CRL and forwards `$ssl_client_escaped_cert`
+   over a separate `http.sock`; `nw-gishd` enforces `clientAuth` EKU, reads identity
+   from `SAN email:<identity>`, and records meta commits using a configurable
+   committer (`www@<nodename>.<domain>`) and configurable `[meta] ref`
+   (`refs/info/rdk-self` vs `refs/info/rpi-self`).
 
 ## 13. Phase 1 implementation notes
 
